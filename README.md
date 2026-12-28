@@ -4,7 +4,7 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
 
 ## Features
 
-- **Wake Word Detection**: Uses OpenWakeWord. Responds to its stock wake words (such as "Alexa" or "Hey Jarvis") until you add a custom "Lumi" model.
+- **Wake Word Detection**: Say "Lumi", with or without anything before it. Uses OpenWakeWord, double-checked by Whisper.
 - **Speech-to-Text**: Powered by Whisper (small model) for accurate transcription.
 - **Text-to-Speech**: Uses ONNX models for natural speech synthesis.
 - **Intent Routing**: Processes commands and routes to appropriate skills.
@@ -25,9 +25,23 @@ On Debian/Ubuntu, audio also needs these system packages: `sudo apt install libp
 
 The Whisper model downloads automatically the first time you run Lumi.
 
-### Custom wake word
+### Wake word
 
-Train a "Lumi" model with openWakeWord, export it as ONNX and save it as `models/wakeword/lumi.onnx`. Lumi then listens for it instead of the stock wake words. The path is set in `app/config.py`.
+Lumi wakes up to "Lumi", alone or after anything else ("Hey Lumi", "OK Lumi"). A small detector flags anything that might be "Lumi", then Whisper's tiny model checks it. The model lives in `models/wakeword/lumi.onnx`; without it, Lumi uses openWakeWord's stock wake words, such as "Alexa".
+
+To adapt it to your voice, record yourself with `python record_positive.py`, then retrain (needs about 10 GB of disk, no GPU):
+
+```
+pip install -r training/requirements.txt
+python training/train_wakeword.py download
+python training/train_wakeword.py generate
+python training/train_wakeword.py train
+python training/train_wakeword.py evaluate
+```
+
+`train` prints a suggested `WAKEWORD_THRESHOLD` for `app/config.py`.
+
+The model was trained partly on data licensed for non-commercial use only (openWakeWord's CC BY-NC-SA audio features and ESC-50), so check those licenses before using it commercially.
 
 ## Usage
 
@@ -45,7 +59,8 @@ It will listen for the wake word, then process voice commands.
     - `mic.py`: Microphone handling
     - `stt.py`: Speech-to-text using Whisper
     - `tts.py`: Text-to-speech using ONNX
-    - `wakeword.py`: Wake word detection
+    - `listener.py`: Wake word detection
+    - `wakeword.py`: Try the wake word on its own
   - `core/`: Core logic
     - `intent_parser.py`: Intent parsing
     - `response.py`: Response generation
@@ -63,7 +78,8 @@ It will listen for the wake word, then process voice commands.
 - `models/`: Pre-trained models
   - `tts/`: Text-to-speech models
   - `wakeword/`: Wake word models
-- `training_data/`: Training data for wake word
+- `training/`: Wake word training
+- `training_dataset/`: Your own wake word recordings
 - `docker/`: Docker configuration
 - `requirements.txt`: Python dependencies
 - `test_*.py`: Test scripts

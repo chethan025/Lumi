@@ -133,7 +133,10 @@ data/logs/
 *.wav
 
 # Models (if large)
-models/
+/models/*
+!/models/wakeword/
+/models/wakeword/*
+!/models/wakeword/lumi.onnx
 
 # Trash
 Trash/

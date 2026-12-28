@@ -14,9 +14,11 @@ no GPU is needed. Voices are split into train/dev/test groups so the reported
 numbers come from voices the model has never heard.
 """
 import argparse
+import io
 import json
 import subprocess
 import sys
+import tarfile
 import urllib.request
 import zipfile
 from collections import defaultdict
@@ -32,11 +34,13 @@ DATA = ROOT / "training" / "data"
 RECORDINGS = ROOT / "training_dataset" / "wakeword" / "lumi" / "positive"
 OUTPUT = ROOT / "models" / "wakeword" / "lumi.onnx"
 
+SPEECH_SHARE = 2  # test on 1 in 2 of the read-aloud clips
+
 RATE = 16000
 WINDOW = 2 * RATE  # 2 s of audio gives the 16 feature frames the model looks at
 FRAMES, FEATURES = 16, 96
 FRAME_SECONDS = 0.08
-THRESHOLD = 0.5  # same as DETECTION_THRESHOLD in the app
+GUESSES_PER_HOUR = 20  # wrong guesses the detector may make; the app has Whisper check each one
 WORKERS = 4
 
 HF = "https://huggingface.co/datasets/davidscripka"
@@ -119,6 +123,7 @@ def download():
 
     features = f"{HF}/openwakeword_features/resolve/main"
     jobs = [([f"{features}/validation_set_features.npy"], DATA / "validation.npy"),
+            (["https://www.openslr.org/resources/12/dev-clean.tar.gz"], DATA / "speech.tar.gz"),
             (["https://github.com/karolpiczak/ESC-50/archive/refs/heads/master.zip"], DATA / "esc50.zip")]
     chunk = BACKGROUND_BYTES // 6
     for i in range(6):
@@ -281,7 +286,14 @@ def make_features(clips, others, positive, split, copies, seed):
     from openwakeword.utils import AudioFeatures
     rooms = Rooms(split, seed)
     rng = rooms.rng
-    windows = []
+    extractor = AudioFeatures()
+    windows, features = [], []
+
+    def flush():  # work in chunks to keep memory use low
+        if windows:
+            features.append(extractor.embed_clips(np.stack(windows), batch_size=64).astype(np.float16))
+            windows.clear()
+
     for phrase, clip in clips:
         for _ in range(copies):
             if positive or sounds_like_lumi_so_far(phrase):
@@ -303,9 +315,12 @@ def make_features(clips, others, positive, split, copies, seed):
                     tail = other[:WINDOW - start]
                     window[start:start + len(tail)] += tail
             windows.append(rooms.apply(window))
+        if len(windows) >= 1000:
+            flush()
     if not positive:  # noise with no speech at all
         windows += [rooms.apply(np.zeros(WINDOW)) for _ in range(len(clips) // 5)]
-    return AudioFeatures().embed_clips(np.stack(windows), batch_size=64).astype(np.float16)
+    flush()
+    return np.concatenate(features)
 
 def features_for(pool, clips, positive, split, copies):
     parts = [clips[i::WORKERS] for i in range(WORKERS)]
@@ -340,10 +355,20 @@ def validation_windows(half):
     data = np.asarray(data[:middle] if half == "dev" else data[middle:], np.float32)
     return np.lib.stride_tricks.sliding_window_view(data, FRAMES, axis=0).transpose(0, 2, 1)
 
-def false_alarms_per_hour(scores, threshold=THRESHOLD):
-    hits = np.flatnonzero(scores > threshold)
-    alarms = 0 if len(hits) == 0 else 1 + int(np.sum(np.diff(hits) > 2 / FRAME_SECONDS))
+def false_alarms_per_hour(scores, threshold):
+    """Count at most one alarm every 2 seconds, like someone hearing it go off."""
+    alarms, last = 0, -np.inf
+    for hit in np.flatnonzero(scores > threshold):
+        if hit - last > 2 / FRAME_SECONDS:
+            alarms, last = alarms + 1, hit
     return alarms / (len(scores) * FRAME_SECONDS / 3600)
+
+def threshold_for(ambient, limit):
+    """The lowest threshold that keeps wrong guesses under the limit."""
+    for threshold in np.arange(0.05, 1, 0.01):
+        if false_alarms_per_hour(ambient, threshold) <= limit:
+            return float(threshold)
+    return 1.0
 
 def train(steps):
     import torch
@@ -377,16 +402,21 @@ def train(steps):
     dev_ambient = validation_windows("dev")
     print(f"{len(positive)} positive, {len(negative)} sound-alike and {len(ambient)} background windows")
 
+    class SwapAxes(nn.Module):  # convolve over time
+        def forward(self, x):
+            return x.transpose(1, 2)
+
     model = nn.Sequential(
-        nn.Flatten(), nn.Linear(FRAMES * FEATURES, 128), nn.LayerNorm(128), nn.ReLU(),
-        nn.Dropout(0.2), nn.Linear(128, 128), nn.LayerNorm(128), nn.ReLU(), nn.Linear(128, 1), nn.Sigmoid())
-    optimizer = torch.optim.AdamW(model.parameters(), 1e-3, weight_decay=1e-2)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 1e-3, steps)
+        SwapAxes(), nn.Conv1d(FEATURES, 96, 3, padding=1), nn.BatchNorm1d(96), nn.ReLU(),
+        nn.Conv1d(96, 64, 3, padding=1), nn.BatchNorm1d(64), nn.ReLU(),
+        nn.Flatten(), nn.Dropout(0.3), nn.Linear(64 * FRAMES, 64), nn.ReLU(), nn.Linear(64, 1), nn.Sigmoid())
+    optimizer = torch.optim.AdamW(model.parameters(), 2e-3, weight_decay=1e-2)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 2e-3, steps)
 
     def score(x):
         model.eval()
         with torch.no_grad():
-            result = torch.cat([model(torch.as_tensor(np.array(x[i:i + 8192])))[:, 0]
+            result = torch.cat([model(torch.from_numpy(np.array(x[i:i + 8192], np.float32)))[:, 0]
                                 for i in range(0, len(x), 8192)]).numpy()
         model.train()
         return result
@@ -395,10 +425,10 @@ def train(steps):
     best, best_state = -np.inf, None
     for step in range(1, steps + 1):
         start = rng.integers(len(ambient) - 64, size=16)  # short runs keep disk reads cheap
-        parts = [positive[rng.integers(len(positive), size=128)], negative[rng.integers(len(negative), size=256)],
+        parts = [positive[rng.integers(len(positive), size=192)], negative[rng.integers(len(negative), size=256)],
                  *[ambient[s:s + 64] for s in start]]
         if hard is not None:
-            parts.append(hard[rng.integers(len(hard), size=256)])
+            parts.append(hard[rng.integers(len(hard), size=128)])
         if recorded is not None:
             parts[0] = np.concatenate([parts[0], recorded[rng.integers(len(recorded), size=64)]])
         x = torch.from_numpy(np.concatenate(parts).astype(np.float32))
@@ -409,33 +439,28 @@ def train(steps):
         loss = nn.functional.binary_cross_entropy(out, y, reduction="none")
         # Ignore examples that are already right, and grow the cost of false alarms over time
         useful = torch.where(y == 1, out < 0.95, out > 0.02).float()
-        weight = torch.where(y == 1, 1.0, 1 + 9 * step / steps)
+        weight = torch.where(y == 1, 1.0, 1 + 2 * step / steps)
         loss = (loss * useful * weight).sum() / useful.sum().clamp(min=32)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
         schedule.step()
 
-        if step % 3000 == 0:  # collect the background audio that fools the model most
-            hard = ambient[np.sort(np.argsort(score(ambient))[-10000:])]
+        if step % 1500 == 0:  # collect the background audio that fools the model most
+            hard = ambient[np.sort(np.argsort(score(ambient))[-20000:])]
 
-        if step % 1000 == 0:
-            recall = float((score(dev_positive) > THRESHOLD).mean())
-            confused = float((score(dev_negative) > THRESHOLD).mean())
-            alarms = false_alarms_per_hour(score(dev_ambient))
-            print(f"step {step}: detects {recall:.1%}, sound-alikes {confused:.1%}, false alarms/hour {alarms:.2f}",
-                  flush=True)
-            quality = recall - 2 * confused - 0.1 * alarms
-            if quality > best:
-                best, best_state = quality, {k: v.clone() for k, v in model.state_dict().items()}
+        if step % 500 == 0:
+            threshold = threshold_for(score(dev_ambient), GUESSES_PER_HOUR)
+            recall = float((score(dev_positive) > threshold).mean())
+            confused = float((score(dev_negative) > threshold).mean())
+            print(f"step {step}: detects {recall:.1%}, sound-alikes {confused:.1%} "
+                  f"(at {GUESSES_PER_HOUR} wrong guesses/hour, threshold {threshold:.2f})", flush=True)
+            if recall > best:
+                best, best_threshold = recall, threshold
+                best_state = {k: v.clone() for k, v in model.state_dict().items()}
 
     model.load_state_dict(best_state)
-    scores = score(dev_positive), score(dev_negative), score(dev_ambient)
-    print("Choosing DETECTION_THRESHOLD (dev voices):")
-    for threshold in (0.3, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95):
-        print(f"  {threshold}: detects {(scores[0] > threshold).mean():.1%}, "
-              f"sound-alikes {(scores[1] > threshold).mean():.1%}, "
-              f"false alarms/hour {false_alarms_per_hour(scores[2], threshold):.2f}")
+    print(f"Best detects {best:.1%}. Set WAKEWORD_THRESHOLD = {best_threshold:.2f} in app/config.py")
     export(model.eval())
 
 def export(model):
@@ -448,29 +473,46 @@ def export(model):
 
 # ---------------------------------------------------------------- evaluate
 
-def stream(jobs, seed):
-    """Play clips through openWakeWord exactly as the app does. Returns the highest score for each."""
-    from openwakeword.model import Model
+def app_listener():
+    """The very same code the assistant runs."""
+    sys.path.insert(0, str(ROOT / "app"))
+    from audio.listener import WakeListener
+    return WakeListener(threads=1)  # each worker already has its own core
+
+def play_clips(jobs, seed):
+    """For each clip, did the detector guess, and did Lumi wake up?"""
     rooms = Rooms("test", seed)
-    model = Model([str(OUTPUT)])
+    listener = app_listener()
     results = []
     for label, clip, snr in jobs:
-        length = RATE * 2 + len(clip) + RATE // 2
-        audio = rooms.apply(place(clip, RATE * 2 + len(clip), length), snr)
-        scores = [model.predict(audio[i:i + 1280])[OUTPUT.stem] for i in range(0, length - 1279, 1280)]
-        results.append((label, float(max(scores[12:]))))
-        for _ in range(30):
-            model.predict(np.zeros(1280, np.int16))
+        end = RATE * 2 + len(clip)
+        audio = rooms.apply(place(clip, end, end + RATE), snr)
+        listener.guesses = 0
+        woke = any(listener.hear(audio[i:i + 1280]) for i in range(0, len(audio) - 1279, 1280))
+        results.append((label, listener.guesses > 0, woke))
+        listener.reset()
     return results
+
+def play_speech(part):
+    """People reading books, none of whom say "Lumi"."""
+    listener = app_listener()
+    samples = wakes = 0
+    with tarfile.open(DATA / "speech.tar.gz") as archive:
+        for i, member in enumerate(m for m in archive if m.name.endswith(".flac")):
+            if i % (WORKERS * SPEECH_SHARE) != part:
+                continue
+            audio, _ = sf.read(io.BytesIO(archive.extractfile(member).read()), dtype="int16")
+            samples += len(audio)
+            for start in range(0, len(audio) - 1279, 1280):
+                if listener.hear(audio[start:start + 1280]):
+                    wakes += 1
+                    listener.reset()
+    return samples / RATE / 3600, listener.guesses, wakes
 
 def evaluate():
     rng = np.random.default_rng(1)
-    positive = load_clips("test_positive")
-    negative = load_clips("test_negative")
-    _, recordings = load_recordings()
-
     groups = defaultdict(list)
-    for phrase, clip in positive:
+    for phrase, clip in load_clips("test_positive"):
         if phrase in ALONE:
             groups['"Lumi" alone'].append(clip)
         elif any(phrase.startswith(f"{prefix} ") for prefix in PREFIXES_UNSEEN):
@@ -479,53 +521,40 @@ def evaluate():
             groups["trained prefix"].append(clip)
 
     jobs = []
-    for name, snr in (("quiet room (30 dB)", 30), ("some noise (15 dB)", 15), ("noisy (5 dB)", 5)):
+    for name, snr in (("quiet room", 30), ("some noise", 15), ("noisy", 5)):
         for group, clips in groups.items():
-            jobs += [(f"{group}, {name}", clips[i], snr) for i in rng.choice(len(clips), 150, replace=False)]
-    jobs += [(f"no: {negative[i][0]}", negative[i][1], 20) for i in rng.choice(len(negative), 900, replace=False)]
+            jobs += [(f"{group}, {name}", clips[i], snr) for i in rng.choice(len(clips), 100, replace=False)]
+    negative = load_clips("test_negative")
+    jobs += [(f"no: {negative[i][0]}", negative[i][1], 20) for i in rng.choice(len(negative), 500, replace=False)]
+    jobs += [("noise only", np.zeros(RATE), 0)] * 200
+    _, recordings = load_recordings()
     jobs += [("your recordings", clip, 20) for _, clip in recordings]
 
-    windows = validation_windows("test")
     results = defaultdict(list)
     with ProcessPoolExecutor(WORKERS) as pool:
-        ambient = [pool.submit(score_validation, i) for i in range(WORKERS)]
-        for part in pool.map(stream, [jobs[i::WORKERS] for i in range(WORKERS)], range(WORKERS)):
-            for label, score in part:
-                results[label].append(score)
-        ambient = np.concatenate([run.result() for run in ambient])
-    assert len(ambient) == len(windows)
-
-    hours = len(ambient) * FRAME_SECONDS / 3600
-    for threshold in (0.5, 0.7, 0.8, 0.9):
-        print(f"\nThreshold {threshold}, on voices never used in training")
-        for label, scores in results.items():
+        for part in pool.map(play_clips, [jobs[i::WORKERS] for i in range(WORKERS)], range(WORKERS)):
+            for label, guessed, woke in part:
+                results[label].append((guessed, woke))
+        print("Voices never used in training       detector   wakes up", flush=True)
+        for label, hits in results.items():
             if not label.startswith("no: "):
-                print(f"  detects, {label}: {np.mean(np.array(scores) > threshold):.1%} of {len(scores)}")
+                print(f"  {label:32} {np.mean(hits, axis=0)[0]:8.1%} {np.mean(hits, axis=0)[1]:10.1%}  of {len(hits)}")
         for title, chosen in (("trained on", NEGATIVE), ("never seen", NEGATIVE_UNSEEN)):
-            scores = np.array([x for phrase in set(chosen) for x in results.get(f"no: {phrase}", [])])
-            print(f"  false triggers on other phrases ({title}): {np.mean(scores > threshold):.1%} of {len(scores)}")
-        print(f"  false alarms per hour, over {hours:.1f} h of conversation and music: "
-              f"{false_alarms_per_hour(ambient, threshold):.2f}")
+            hits = [hit for phrase in set(chosen) for hit in results.get(f"no: {phrase}", [])]
+            print(f"  other phrases ({title}){'':7} {np.mean(hits, axis=0)[0]:8.1%} "
+                  f"{np.mean(hits, axis=0)[1]:10.1%}  of {len(hits)}")
+        wrong = {label[4:]: sum(woke for _, woke in hits) for label, hits in results.items() if label.startswith("no: ")}
+        print("  wrongly woken by:", ", ".join(f"{p} ({n})" for p, n in sorted(wrong.items(), key=lambda x: -x[1]) if n),
+              flush=True)
 
-    print("\nMost confusing phrases (average score):")
-    wrong = {label[4:]: np.mean(x) for label, x in results.items() if label.startswith("no: ")}
-    for phrase, score in sorted(wrong.items(), key=lambda item: -item[1])[:10]:
-        print(f"  {score:.2f} {phrase}")
-
-def score_validation(part):
-    import onnxruntime
-    options = onnxruntime.SessionOptions()
-    options.intra_op_num_threads = 1
-    session = onnxruntime.InferenceSession(str(OUTPUT), options, providers=["CPUExecutionProvider"])
-    windows = validation_windows("test")
-    chunk = np.array_split(np.arange(len(windows)), WORKERS)[part]
-    return np.array([session.run(None, {"input": windows[i:i + 1]})[0][0, 0] for i in chunk])
+        hours, guesses, wakes = np.sum(list(pool.map(play_speech, range(WORKERS))), axis=0)
+        print(f"{hours:.1f} hours of people reading aloud: {guesses:.0f} guesses, {wakes:.0f} false wake-ups")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train the Lumi wake word model")
     parser.add_argument("stage", choices=["download", "generate", "train", "evaluate"])
-    parser.add_argument("--steps", type=int, default=15000)
+    parser.add_argument("--steps", type=int, default=6000)
     args = parser.parse_args()
     if args.stage == "train":
         train(args.steps)
