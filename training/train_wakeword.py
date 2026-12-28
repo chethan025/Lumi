@@ -1,9 +1,9 @@
-"""Train the "Hey Lumi" wake word model.
+"""Train the "Lumi" wake word model. It responds to "Lumi" on its own or after any other words.
 
     pip install -r training/requirements.txt
     python training/train_wakeword.py download     # about 5 GB, once
     python training/train_wakeword.py generate     # synthetic speech, once
-    python training/train_wakeword.py train        # writes models/wakeword/hey_lumi.onnx
+    python training/train_wakeword.py train        # writes models/wakeword/lumi.onnx
     python training/train_wakeword.py evaluate
 
 If you have recorded yourself with record_positive.py, `train` uses those clips too.
@@ -30,7 +30,7 @@ from scipy.signal import fftconvolve, resample_poly
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "training" / "data"
 RECORDINGS = ROOT / "training_dataset" / "wakeword" / "lumi" / "positive"
-OUTPUT = ROOT / "models" / "wakeword" / "hey_lumi.onnx"
+OUTPUT = ROOT / "models" / "wakeword" / "lumi.onnx"
 
 RATE = 16000
 WINDOW = 2 * RATE  # 2 s of audio gives the 16 feature frames the model looks at
@@ -53,18 +53,21 @@ VOICES = [
 ]
 SINGLE_VOICE_SPLIT = {"en_US-amy-medium": "test", "en_US-joe-medium": "test", "en_GB-cori-medium": "dev"}
 
-POSITIVE = ["Hey Lumi", "Hey, Lumi!", "Hey Lumi.", "Hey Lumi?", "hey loomy", "Hey, Lumi"]
+ALONE = ["Lumi", "Lumi!", "Lumi.", "Lumi?", "Lumi,", "loomy"]
+PREFIXES = ["Hey", "Hey,", "Hi", "Hello", "Okay", "OK,", "Yo", "Oh", "So,", "Um,", "Please,", "Thanks,", "Good morning",
+            "Good night", "Alright", "Wake up,", "Ask", "Tell", "Now", "And", "Dear", "Come on,"]
+# Only ever used for testing
+PREFIXES_UNSEEN = ["Listen,", "Excuse me,", "Hey there", "Good evening", "Right,", "Can you hear me,", "Well"]
 
-# Things that sound close, and must not trigger
+# Things that sound close, and must not trigger. ("Halloumi" is left out: it genuinely contains "Lumi", as does "Lumia".)
 NEGATIVE = [
-    "Lumi", "Lumi!", "Hey", "Hey!", "Hey Lou", "Hey Louis", "Hey Lucy", "Hey Luna", "Hey Louie",
+    "Hey", "Hey!", "Hey Lou", "Hey Louis", "Hey Lucy", "Hey Luna", "Hey Louie",
     "Hey Julie", "Hey Jimmy", "Hey Tommy", "Hey Ruby", "Hey Rumi", "Hey Romy", "Hey Naomi", "Hey Lenny",
     "Hey Lily", "Hey Laura", "Hey Mommy", "Hey you", "Hey you and me", "Hey do me a favour",
     "Hey look at me", "Hey let me see", "Hey listen to me", "Hey tell me", "Hey Siri", "Hey Google",
     "Alexa", "Hey Jarvis", "Okay Google", "gloomy", "a gloomy day", "it looks gloomy", "roomy",
     "a roomy car", "Say Lucy", "They knew me", "May loom", "illuminate", "luminous", "aluminium",
-    "the volume", "Halloumi", "who, me", "to me", "you knew me", "stay with me", "a loony", "hey, true",
-    "Lumi is a voice assistant", "I was talking about Lumi yesterday", "Have you tried Lumi",
+    "the volume", "who, me", "to me", "you knew me", "stay with me", "a loony", "hey, true",
     "Hey, how are you doing today", "Hey, what time is it", "They looked at me", "He blew me a kiss",
     "I'd like to open the window please", "What's the weather like tomorrow",
     "Can you turn the volume down a little", "We should leave in about ten minutes",
@@ -82,8 +85,10 @@ NEGATIVE += [
     "Hey, blue one", "Hey, blue moon", "Hey, too many", "Hey, do me", "Hey, new me", "Hey, who made this", "Hey, movie time",
     "Hey, you mean it", "Hey, I knew many of them", "Hey, loosen it", "Hey, look", "Hey, let's go", "Hey, leave me alone",
     "Hey, come here", "Hey, what's up", "Hey, wait for me", "Hey, can you help me", "Hey, give me that",
-    "a doomy song", "They threw me out", "Paloma", "It's too gloomy in here", "Lumi can tell the time",
-    "They do mean it", "day to me", "pay you me", "stay, loony", "play Lumi", "they, Lumi", "okay Lumi", "hi Lumi",
+    "a doomy song", "They threw me out", "Paloma", "It's too gloomy in here", "bloomy", "plumy",
+    "They do mean it", "day to me", "pay you me", "stay, loony", "Lou", "Lucy", "Luna", "Louie", "Lily", "Rumi", "Romy", "Ruby", "Julie", "Jimmy", "Tommy",
+    "Lenny", "Louis", "Lou, meet me", "loony", "loosely", "alumni", "loom", "looming", "to be", "you see", "movie",
+    "OK Lucy", "Hi Louis", "Hello Luna", "Hi Lily", "Hello Julie", "OK Jimmy", "Good morning Lucy", "Yo Tommy",
     "Do you want coffee or tea", "I can't find my keys anywhere", "The train leaves at half past nine",
 ]
 # Only ever used for testing. If you move one of these into training, replace it with a new phrase.
@@ -141,6 +146,16 @@ def trim(audio, level=0.02):
     loud = np.flatnonzero(np.abs(audio) > level * np.abs(audio).max())
     return audio[loud[0]:loud[-1] + 1] if len(loud) else audio
 
+def pick_phrase(kind, unseen, rng):
+    if kind == "negative":
+        phrases = NEGATIVE_UNSEEN if unseen else NEGATIVE
+        return phrases[rng.integers(len(phrases))]
+    name = ALONE[rng.integers(len(ALONE))]
+    prefixes = PREFIXES_UNSEEN if unseen else PREFIXES
+    if rng.random() < 0.5:
+        return name
+    return f"{prefixes[rng.integers(len(prefixes))]} {name}"
+
 def generate_voice(voice, kind, seed, count):
     """Say random phrases with random speakers of one voice file."""
     import onnxruntime
@@ -158,10 +173,7 @@ def generate_voice(voice, kind, seed, count):
     for _ in range(count):
         speaker = int(rng.integers(speakers))
         split = speaker_split(voice, speaker, speakers)
-        phrases = POSITIVE if kind == "positive" else NEGATIVE
-        if kind == "negative" and split == "test" and rng.random() < 0.5:
-            phrases = NEGATIVE_UNSEEN
-        phrase = phrases[rng.integers(len(phrases))]
+        phrase = pick_phrase(kind, split == "test" and rng.random() < 0.5, rng)
 
         config = SynthesisConfig(
             speaker_id=speaker if speakers > 1 else None,
@@ -261,17 +273,35 @@ def place(clip, end, length=WINDOW):
     window[start:start + len(clip)] = clip[:length - start]
     return window
 
-def make_features(clips, positive, split, copies, seed):
+def sounds_like_lumi_so_far(phrase):
+    """Cutting these off part way ("Lou, me|et me") would leave something that really is "Lumi"."""
+    return any(part in phrase.lower() for part in ("lumi", "lou, m", "loomin"))
+
+def make_features(clips, others, positive, split, copies, seed):
     from openwakeword.utils import AudioFeatures
     rooms = Rooms(split, seed)
+    rng = rooms.rng
     windows = []
-    for _, clip in clips:
+    for phrase, clip in clips:
         for _ in range(copies):
-            if positive:  # the model should fire just after the phrase ends
-                end = WINDOW - int(rooms.rng.uniform(0, 0.35) * RATE)
-            else:         # anywhere, including cut off part way
-                end = WINDOW + int(rooms.rng.uniform(-0.6, max(0.05, len(clip) / RATE - 0.4)) * RATE)
+            if positive or sounds_like_lumi_so_far(phrase):
+                end = WINDOW - int(rng.uniform(0, 0.35) * RATE)  # fire just after the phrase ends
+            else:  # anywhere, including cut off part way
+                end = WINDOW + int(rng.uniform(-0.6, max(0.05, len(clip) / RATE - 0.4)) * RATE)
             window = place(clip, end, max(end, WINDOW))[:WINDOW]
+
+            # Often there is other speech straight before or after
+            if rng.random() < 0.4:
+                other = others[rng.integers(len(others))]
+                stop = end - len(clip) - int(rng.uniform(0.02, 0.4) * RATE)
+                if stop > 0:
+                    window += place(other, stop)
+            if rng.random() < 0.4:
+                other = others[rng.integers(len(others))]
+                start = end + int(rng.uniform(0.02, 0.2) * RATE)
+                if start < WINDOW:
+                    tail = other[:WINDOW - start]
+                    window[start:start + len(tail)] += tail
             windows.append(rooms.apply(window))
     if not positive:  # noise with no speech at all
         windows += [rooms.apply(np.zeros(WINDOW)) for _ in range(len(clips) // 5)]
@@ -279,7 +309,8 @@ def make_features(clips, positive, split, copies, seed):
 
 def features_for(pool, clips, positive, split, copies):
     parts = [clips[i::WORKERS] for i in range(WORKERS)]
-    runs = [pool.submit(make_features, part, positive, split, copies, 100 + i)
+    others = [clip for _, clip in load_clips(f"{split}_negative")[::7]]
+    runs = [pool.submit(make_features, part, others, positive, split, copies, 100 + i)
             for i, part in enumerate(parts) if part]
     return np.concatenate([run.result() for run in runs])
 
@@ -426,7 +457,7 @@ def stream(jobs, seed):
     for label, clip, snr in jobs:
         length = RATE * 2 + len(clip) + RATE // 2
         audio = rooms.apply(place(clip, RATE * 2 + len(clip), length), snr)
-        scores = [model.predict(audio[i:i + 1280])["hey_lumi"] for i in range(0, length - 1279, 1280)]
+        scores = [model.predict(audio[i:i + 1280])[OUTPUT.stem] for i in range(0, length - 1279, 1280)]
         results.append((label, float(max(scores[12:]))))
         for _ in range(30):
             model.predict(np.zeros(1280, np.int16))
@@ -438,9 +469,19 @@ def evaluate():
     negative = load_clips("test_negative")
     _, recordings = load_recordings()
 
+    groups = defaultdict(list)
+    for phrase, clip in positive:
+        if phrase in ALONE:
+            groups['"Lumi" alone'].append(clip)
+        elif any(phrase.startswith(f"{prefix} ") for prefix in PREFIXES_UNSEEN):
+            groups["new prefix"].append(clip)
+        else:
+            groups["trained prefix"].append(clip)
+
     jobs = []
     for name, snr in (("quiet room (30 dB)", 30), ("some noise (15 dB)", 15), ("noisy (5 dB)", 5)):
-        jobs += [(name, positive[i][1], snr) for i in rng.choice(len(positive), 300, replace=False)]
+        for group, clips in groups.items():
+            jobs += [(f"{group}, {name}", clips[i], snr) for i in rng.choice(len(clips), 150, replace=False)]
     jobs += [(f"no: {negative[i][0]}", negative[i][1], 20) for i in rng.choice(len(negative), 900, replace=False)]
     jobs += [("your recordings", clip, 20) for _, clip in recordings]
 
@@ -482,7 +523,7 @@ def score_validation(part):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train the Hey Lumi wake word model")
+    parser = argparse.ArgumentParser(description="Train the Lumi wake word model")
     parser.add_argument("stage", choices=["download", "generate", "train", "evaluate"])
     parser.add_argument("--steps", type=int, default=15000)
     args = parser.parse_args()

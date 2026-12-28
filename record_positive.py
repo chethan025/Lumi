@@ -10,7 +10,7 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 count = len(os.listdir(OUTPUT_DIR))
 
-print("Say: 'Hey Lumi' naturally. Different tones, speeds, distances.\n")
+print("Say 'Lumi' naturally, sometimes alone and sometimes as 'Hey Lumi', 'OK Lumi' and so on. Different tones, speeds, distances.\n")
 
 while True:
     input("Press Enter to record (or Ctrl+C to stop)...")

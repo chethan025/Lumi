@@ -63,10 +63,8 @@ def record_verification_audio():
     sf.write(VERIFY_FILE, audio, SAMPLE_RATE)
 
 def is_valid_wake_phrase(text):
-    # Whisper returns text like "Hey, Lumi."
-    text = " ".join(re.findall(r"[a-z]+", text.lower()))
-    variants = ["hey lumi", "hey loomy", "hey lumy"]
-    return any(v in text for v in variants)
+    # "Lumi" counts with or without anything before it
+    return re.search(r"\b(lumi|loomy|lumy|lumie|loomi)\b", text.lower()) is not None
 
 def main():
     console.print("[bold cyan]Lumi Wake Engine (Verified)[/bold cyan]")

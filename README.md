@@ -4,7 +4,7 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
 
 ## Features
 
-- **Wake Word Detection**: Uses OpenWakeWord. Responds to its stock wake words (such as "Alexa" or "Hey Jarvis") until you add a custom "Hey Lumi" model.
+- **Wake Word Detection**: Uses OpenWakeWord. Responds to its stock wake words (such as "Alexa" or "Hey Jarvis") until you add a custom "Lumi" model.
 - **Speech-to-Text**: Powered by Whisper (small model) for accurate transcription.
 - **Text-to-Speech**: Uses ONNX models for natural speech synthesis.
 - **Intent Routing**: Processes commands and routes to appropriate skills.
@@ -27,7 +27,7 @@ The Whisper model downloads automatically the first time you run Lumi.
 
 ### Custom wake word
 
-Train a "Hey Lumi" model with openWakeWord, export it as ONNX and save it as `models/wakeword/hey_lumi.onnx`. Lumi then listens for it instead of the stock wake words. The path is set in `app/config.py`.
+Train a "Lumi" model with openWakeWord, export it as ONNX and save it as `models/wakeword/lumi.onnx`. Lumi then listens for it instead of the stock wake words. The path is set in `app/config.py`.
 
 ## Usage
 
