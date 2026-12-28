@@ -4,7 +4,7 @@ import os
 
 SAMPLE_RATE = 16000
 DURATION = 2
-OUTPUT_DIR = "/mnt/MATRIX/Files/Projects/Personal Projects/AI/Agents/Lumi/training_dataset/wakeword/lumi/positive"
+OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "training_dataset/wakeword/lumi/positive")
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 

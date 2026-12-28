@@ -137,3 +137,6 @@ models/
 
 # Trash
 Trash/
+
+# Wake word training data
+training/data/

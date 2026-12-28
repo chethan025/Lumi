@@ -1,0 +1,453 @@
+"""Train the "Hey Lumi" wake word model.
+
+    pip install -r training/requirements.txt
+    python training/train_wakeword.py download     # about 5 GB, once
+    python training/train_wakeword.py generate     # synthetic speech, once
+    python training/train_wakeword.py train        # writes models/wakeword/hey_lumi.onnx
+    python training/train_wakeword.py evaluate
+
+If you have recorded yourself with record_positive.py, `train` uses those clips too.
+
+How it works: openWakeWord ships a frozen speech model that turns audio into
+features. Only a small classifier on top of those features is trained here, so
+no GPU is needed. Voices are split into train/dev/test groups so the reported
+numbers come from voices the model has never heard.
+"""
+import argparse
+import json
+import subprocess
+import sys
+import urllib.request
+import zipfile
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from scipy.signal import fftconvolve, resample_poly
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "training" / "data"
+RECORDINGS = ROOT / "training_dataset" / "wakeword" / "lumi" / "positive"
+OUTPUT = ROOT / "models" / "wakeword" / "hey_lumi.onnx"
+
+RATE = 16000
+WINDOW = 2 * RATE  # 2 s of audio gives the 16 feature frames the model looks at
+FRAMES, FEATURES = 16, 96
+FRAME_SECONDS = 0.08
+THRESHOLD = 0.5  # same as DETECTION_THRESHOLD in the app
+WORKERS = 4
+
+HF = "https://huggingface.co/datasets/davidscripka"
+BACKGROUND_BYTES = 3_072_000_000  # first ~350 of 2000 hours
+NPY_HEADER = 128
+
+VOICES = [
+    "en_US-libritts_r-medium",  # 904 speakers
+    "en_GB-vctk-medium",        # 109 speakers, many accents
+    "en_US-l2arctic-medium",    # 24 non-native speakers
+    "en_US-arctic-medium",      # 18 speakers, including Indian and Scottish English
+    "en_US-lessac-medium", "en_US-ryan-medium", "en_GB-alan-medium",
+    "en_US-amy-medium", "en_US-joe-medium", "en_GB-cori-medium",
+]
+SINGLE_VOICE_SPLIT = {"en_US-amy-medium": "test", "en_US-joe-medium": "test", "en_GB-cori-medium": "dev"}
+
+POSITIVE = ["Hey Lumi", "Hey, Lumi!", "Hey Lumi.", "Hey Lumi?", "hey loomy", "Hey, Lumi"]
+
+# Things that sound close, and must not trigger
+NEGATIVE = [
+    "Lumi", "Lumi!", "Hey", "Hey!", "Hey Lou", "Hey Louis", "Hey Lucy", "Hey Luna", "Hey Louie",
+    "Hey Julie", "Hey Jimmy", "Hey Tommy", "Hey Ruby", "Hey Rumi", "Hey Romy", "Hey Naomi", "Hey Lenny",
+    "Hey Lily", "Hey Laura", "Hey Mommy", "Hey you", "Hey you and me", "Hey do me a favour",
+    "Hey look at me", "Hey let me see", "Hey listen to me", "Hey tell me", "Hey Siri", "Hey Google",
+    "Alexa", "Hey Jarvis", "Okay Google", "gloomy", "a gloomy day", "it looks gloomy", "roomy",
+    "a roomy car", "Say Lucy", "They knew me", "May loom", "illuminate", "luminous", "aluminium",
+    "the volume", "Halloumi", "who, me", "to me", "you knew me", "stay with me", "a loony", "hey, true",
+    "Lumi is a voice assistant", "I was talking about Lumi yesterday", "Have you tried Lumi",
+    "Hey, how are you doing today", "Hey, what time is it", "They looked at me", "He blew me a kiss",
+    "I'd like to open the window please", "What's the weather like tomorrow",
+    "Can you turn the volume down a little", "We should leave in about ten minutes",
+    "The meeting has been moved to Thursday afternoon", "She said the movie was really good",
+    "Let me know when you get home", "I'm going to the shop, do you need anything",
+]
+# Only ever used for testing
+NEGATIVE_UNSEEN = [
+    "Hey Loretta", "Hey Lulu", "Hey Jamie", "Hey Amy", "Hey Lou, meet me", "a doomy song", "hey, blue one",
+    "They threw me out", "Paloma", "hey, room eight", "It's too gloomy in here", "Lumi can tell the time",
+    "Do you want coffee or tea", "I can't find my keys anywhere", "The train leaves at half past nine",
+]
+
+
+# ---------------------------------------------------------------- download
+
+def fetch(url, path):
+    if path.exists():
+        return
+    part = path.with_name(path.name + ".part")
+    subprocess.run(["curl", "-sfL", "--retry", "4", "-o", str(part), *url], check=True)
+    part.rename(path)
+    print("Downloaded", path.name)
+
+def download():
+    for folder in ("voices", "rir", "background"):
+        (DATA / folder).mkdir(parents=True, exist_ok=True)
+
+    with urllib.request.urlopen(HF.replace("/datasets/", "/api/datasets/")
+                                + "/MIT_environmental_impulse_responses/tree/main/16khz") as reply:
+        rooms = [item["path"] for item in json.load(reply)]
+
+    features = f"{HF}/openwakeword_features/resolve/main"
+    jobs = [([f"{features}/validation_set_features.npy"], DATA / "validation.npy"),
+            (["https://github.com/karolpiczak/ESC-50/archive/refs/heads/master.zip"], DATA / "esc50.zip")]
+    chunk = BACKGROUND_BYTES // 6
+    for i in range(6):
+        jobs.append((["-r", f"{i * chunk}-{(i + 1) * chunk - 1}",
+                      f"{features}/openwakeword_features_ACAV100M_2000_hrs_16bit.npy"],
+                     DATA / "background" / f"{i}.bin"))
+    for room in rooms:
+        jobs.append(([f"{HF}/MIT_environmental_impulse_responses/resolve/main/{room}"],
+                     DATA / "rir" / Path(room).name))
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda job: fetch(*job), jobs))
+
+    subprocess.run([sys.executable, "-m", "piper_tts.download_voices",
+                    "--download-dir", str(DATA / "voices"), *VOICES], check=True)
+
+
+# ---------------------------------------------------------------- generate
+
+def speaker_split(voice, speaker, speakers):
+    if speakers == 1:
+        return SINGLE_VOICE_SPLIT.get(voice, "train")
+    return {0: "test", 1: "dev"}.get(speaker % 8, "train")
+
+def trim(audio, level=0.02):
+    loud = np.flatnonzero(np.abs(audio) > level * np.abs(audio).max())
+    return audio[loud[0]:loud[-1] + 1] if len(loud) else audio
+
+def generate_voice(voice, seed, count):
+    """Say random phrases with random speakers of one voice file."""
+    import onnxruntime
+    from piper_tts import PiperVoice, SynthesisConfig
+    rng = np.random.default_rng(seed)
+    path = DATA / "voices" / f"{voice}.onnx"
+    model = PiperVoice.load(path)
+    # One thread per worker. By default each worker would start one per core and they'd fight.
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 1
+    model.session = onnxruntime.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+    speakers = model.config.num_speakers
+    clips = defaultdict(list)
+
+    for i in range(count):
+        speaker = int(rng.integers(speakers))
+        split = speaker_split(voice, speaker, speakers)
+        kind = "positive" if i % 2 else "negative"
+        phrases = POSITIVE if kind == "positive" else NEGATIVE
+        if kind == "negative" and split == "test" and rng.random() < 0.5:
+            phrases = NEGATIVE_UNSEEN
+        phrase = phrases[rng.integers(len(phrases))]
+
+        config = SynthesisConfig(
+            speaker_id=speaker if speakers > 1 else None,
+            length_scale=float(rng.uniform(0.75, 1.35)),
+            noise_scale=float(rng.uniform(0.4, 0.9)),
+            noise_w_scale=float(rng.uniform(0.5, 1.0)),
+        )
+        audio = np.concatenate([c.audio_int16_array for c in model.synthesize(phrase, config)])
+        audio = trim(resample_poly(audio.astype(np.float32), 320, 441))
+        audio = np.clip(audio, -32768, 32767).astype(np.int16)
+        if len(audio) > 0.3 * RATE or kind == "negative":
+            clips[f"{split}_{kind}"].append((phrase, audio))
+    return clips
+
+def generate():
+    jobs = [("en_US-libritts_r-medium", 1800)] * 8 + [("en_GB-vctk-medium", 1500)] * 3
+    jobs += [("en_US-l2arctic-medium", 2000)] * 2 + [("en_US-arctic-medium", 2000)]
+    jobs += [(voice, 400) for voice in VOICES[4:]]
+
+    everything = defaultdict(list)
+    with ProcessPoolExecutor(WORKERS) as pool:
+        runs = [pool.submit(generate_voice, voice, seed, count) for seed, (voice, count) in enumerate(jobs)]
+        for done, run in enumerate(runs, 1):
+            for name, clips in run.result().items():
+                everything[name] += clips
+            print(f"{done}/{len(runs)} batches", flush=True)
+
+    for name, clips in everything.items():
+        save_clips(DATA / f"{name}.npz", clips)
+        print(name, len(clips))
+
+def save_clips(path, clips):
+    np.savez(path, phrases=np.array([p for p, _ in clips]),
+             lengths=np.array([len(a) for _, a in clips]),
+             audio=np.concatenate([a for _, a in clips]))
+
+def load_clips(name):
+    with np.load(DATA / f"{name}.npz") as data:
+        ends = np.cumsum(data["lengths"])
+        return list(zip(data["phrases"].tolist(), np.split(data["audio"], ends[:-1])))
+
+
+# ---------------------------------------------------------------- augmentation
+
+class Rooms:
+    """Echo, background noise and volume changes. Test uses its own noises and rooms."""
+
+    def __init__(self, split, seed):
+        self.rng = np.random.default_rng(seed)
+        test = split != "train"
+
+        files = sorted((DATA / "rir").glob("*.wav"))
+        self.echoes = [sf.read(f, dtype="float32")[0] for i, f in enumerate(files) if (i % 5 == 0) == test]
+
+        self.noises = []
+        with zipfile.ZipFile(DATA / "esc50.zip") as archive:
+            names = [n for n in archive.namelist() if n.endswith(".wav") and (Path(n).name[0] == "5") == test]
+            for name in self.rng.permutation(names)[:400]:
+                with archive.open(name) as file:
+                    audio, rate = sf.read(file, dtype="float32")
+                noise = resample_poly(audio, 160, rate // 100)
+                if np.abs(noise).max() > 0.001:
+                    self.noises.append(noise)
+
+    def noise(self, length):
+        if self.rng.random() < 0.25:  # hiss or hum
+            spectrum = np.fft.rfft(self.rng.normal(size=length))
+            spectrum /= np.maximum(np.arange(len(spectrum)), 1) ** self.rng.uniform(0, 1)
+            return np.fft.irfft(spectrum, length).astype(np.float32)
+        noise = self.noises[self.rng.integers(len(self.noises))]
+        return np.roll(np.resize(noise, max(length, len(noise))), self.rng.integers(len(noise)))[:length]
+
+    def apply(self, window, snr=None):
+        """window: float audio. snr: loudness of speech over noise in dB, random if not given."""
+        window = window.astype(np.float32)
+        if self.rng.random() < 0.6:
+            echo = self.echoes[self.rng.integers(len(self.echoes))]
+            window = fftconvolve(window, echo[np.argmax(np.abs(echo)):])[:len(window)]
+        if snr is None:
+            snr = self.rng.uniform(0, 30)
+        noise = self.noise(len(window))
+        speech_power = np.mean(window ** 2) + 1e-9
+        noise = noise * np.sqrt(speech_power / (np.mean(noise ** 2) + 1e-12) / 10 ** (snr / 10))
+        mixed = window + noise
+        peak = 10 ** self.rng.uniform(-1.6, -0.02) * 32767
+        return (mixed / (np.abs(mixed).max() + 1e-9) * peak).astype(np.int16)
+
+def place(clip, end, length=WINDOW):
+    """Put a clip in a silent window so that it finishes at sample `end`."""
+    window = np.zeros(length, np.float32)
+    clip = clip[max(0, len(clip) - end):]
+    start = end - len(clip)
+    window[start:start + len(clip)] = clip[:length - start]
+    return window
+
+def make_features(clips, positive, split, copies, seed):
+    from openwakeword.utils import AudioFeatures
+    rooms = Rooms(split, seed)
+    windows = []
+    for _, clip in clips:
+        for _ in range(copies):
+            if positive:  # the model should fire just after the phrase ends
+                end = WINDOW - int(rooms.rng.uniform(0, 0.35) * RATE)
+            else:         # anywhere, including cut off part way
+                end = WINDOW + int(rooms.rng.uniform(-0.6, max(0.05, len(clip) / RATE - 0.4)) * RATE)
+            window = place(clip, end, max(end, WINDOW))[:WINDOW]
+            windows.append(rooms.apply(window))
+    if not positive:  # noise with no speech at all
+        windows += [rooms.apply(np.zeros(WINDOW)) for _ in range(len(clips) // 5)]
+    return AudioFeatures().embed_clips(np.stack(windows), batch_size=64).astype(np.float16)
+
+def features_for(pool, clips, positive, split, copies):
+    parts = [clips[i::WORKERS] for i in range(WORKERS)]
+    runs = [pool.submit(make_features, part, positive, split, copies, 100 + i)
+            for i, part in enumerate(parts) if part]
+    return np.concatenate([run.result() for run in runs])
+
+def load_recordings():
+    """The user's own clips. Every fifth one is kept back for testing."""
+    files = sorted(RECORDINGS.glob("*.wav")) if RECORDINGS.exists() else []
+    clips = [("recording", trim(sf.read(f, dtype="int16")[0], 0.1)) for f in files]
+    return [c for i, c in enumerate(clips) if i % 5], clips[::5]
+
+
+# ---------------------------------------------------------------- train
+
+def background():
+    """Join the downloaded pieces once, then read them from disk as needed."""
+    joined = DATA / "background.bin"
+    if not joined.exists():
+        with open(joined, "wb") as out:
+            for i in range(6):
+                out.write((DATA / "background" / f"{i}.bin").read_bytes())
+    rows = (joined.stat().st_size - NPY_HEADER) // (FRAMES * FEATURES * 2)
+    return np.memmap(joined, np.float16, "r", NPY_HEADER, (rows, FRAMES, FEATURES))
+
+def validation_windows(half):
+    """About 11 h of dinner parties, conversation and music. First half picks the model, second half tests it."""
+    data = np.load(DATA / "validation.npy", mmap_mode="r")
+    middle = len(data) // 2
+    data = np.asarray(data[:middle] if half == "dev" else data[middle:], np.float32)
+    return np.lib.stride_tricks.sliding_window_view(data, FRAMES, axis=0).transpose(0, 2, 1)
+
+def false_alarms_per_hour(scores, threshold=THRESHOLD):
+    hits = np.flatnonzero(scores > threshold)
+    alarms = 0 if len(hits) == 0 else 1 + int(np.sum(np.diff(hits) > 2 / FRAME_SECONDS))
+    return alarms / (len(scores) * FRAME_SECONDS / 3600)
+
+def train(steps):
+    import torch
+    from torch import nn
+    torch.manual_seed(0)
+    torch.set_num_threads(WORKERS)
+    rng = np.random.default_rng(0)
+
+    cache = DATA / "features.npz"
+    if not cache.exists():
+        with ProcessPoolExecutor(WORKERS) as pool:
+            np.savez(cache, **{
+                f"{split}_{kind}": features_for(pool, load_clips(f"{split}_{kind}"), kind == "positive", split,
+                                                2 if split == "train" else 1)
+                for split in ("train", "dev") for kind in ("positive", "negative")})
+        print("Features ready")
+    data = np.load(cache)
+    positive, negative = data["train_positive"], data["train_negative"]
+
+    recordings, _ = load_recordings()
+    if recordings:
+        with ProcessPoolExecutor(WORKERS) as pool:
+            recorded = features_for(pool, recordings, True, "train", 40)
+        print(f"Using {len(recordings)} of your recordings")
+    else:
+        recorded = None
+
+    ambient = background()
+    dev_positive = torch.from_numpy(data["dev_positive"].astype(np.float32))
+    dev_negative = torch.from_numpy(data["dev_negative"].astype(np.float32))
+    dev_ambient = validation_windows("dev")
+    print(f"{len(positive)} positive, {len(negative)} sound-alike and {len(ambient)} background windows")
+
+    model = nn.Sequential(
+        nn.Flatten(), nn.Linear(FRAMES * FEATURES, 128), nn.LayerNorm(128), nn.ReLU(),
+        nn.Dropout(0.2), nn.Linear(128, 128), nn.LayerNorm(128), nn.ReLU(), nn.Linear(128, 1), nn.Sigmoid())
+    optimizer = torch.optim.AdamW(model.parameters(), 1e-3, weight_decay=1e-2)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 1e-3, steps)
+
+    def score(x):
+        model.eval()
+        with torch.no_grad():
+            result = torch.cat([model(torch.as_tensor(np.array(x[i:i + 8192])))[:, 0]
+                                for i in range(0, len(x), 8192)]).numpy()
+        model.train()
+        return result
+
+    best, best_state = -np.inf, None
+    for step in range(1, steps + 1):
+        start = rng.integers(len(ambient) - 64, size=16)  # short runs keep disk reads cheap
+        parts = [positive[rng.integers(len(positive), size=128)], negative[rng.integers(len(negative), size=256)],
+                 *[ambient[s:s + 64] for s in start]]
+        if recorded is not None:
+            parts[0] = np.concatenate([parts[0], recorded[rng.integers(len(recorded), size=64)]])
+        x = torch.from_numpy(np.concatenate(parts).astype(np.float32))
+        y = torch.zeros(len(x))
+        y[:len(parts[0])] = 1
+
+        out = model(x)[:, 0].clamp(1e-6, 1 - 1e-6)
+        loss = nn.functional.binary_cross_entropy(out, y, reduction="none")
+        # Ignore examples that are already right, and grow the cost of false alarms over time
+        useful = torch.where(y == 1, out < 0.95, out > 0.02).float()
+        weight = torch.where(y == 1, 1.0, 1 + 9 * step / steps)
+        loss = (loss * useful * weight).sum() / useful.sum().clamp(min=32)
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        schedule.step()
+
+        if step % 1000 == 0:
+            recall = float((score(dev_positive) > THRESHOLD).mean())
+            confused = float((score(dev_negative) > THRESHOLD).mean())
+            alarms = false_alarms_per_hour(score(dev_ambient))
+            print(f"step {step}: detects {recall:.1%}, sound-alikes {confused:.1%}, false alarms/hour {alarms:.2f}",
+                  flush=True)
+            quality = recall - 2 * confused - 0.1 * alarms
+            if quality > best:
+                best, best_state = quality, {k: v.clone() for k, v in model.state_dict().items()}
+
+    model.load_state_dict(best_state)
+    export(model.eval())
+
+def export(model):
+    import torch
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    torch.onnx.export(model, (torch.zeros(1, FRAMES, FEATURES),), str(OUTPUT),
+                      input_names=["input"], output_names=["score"], dynamo=False)
+    print("Saved", OUTPUT)
+
+
+# ---------------------------------------------------------------- evaluate
+
+def stream(jobs, seed):
+    """Play clips through openWakeWord exactly as the app does. Returns the highest score for each."""
+    from openwakeword.model import Model
+    rooms = Rooms("test", seed)
+    model = Model([str(OUTPUT)])
+    results = []
+    for label, clip, snr in jobs:
+        length = RATE * 2 + len(clip) + RATE // 2
+        audio = rooms.apply(place(clip, RATE * 2 + len(clip), length), snr)
+        scores = [model.predict(audio[i:i + 1280])["hey_lumi"] for i in range(0, length - 1279, 1280)]
+        results.append((label, float(max(scores[12:]))))
+        for _ in range(30):
+            model.predict(np.zeros(1280, np.int16))
+    return results
+
+def evaluate():
+    import onnxruntime
+    rng = np.random.default_rng(1)
+    positive = load_clips("test_positive")
+    negative = load_clips("test_negative")
+    _, recordings = load_recordings()
+
+    jobs = []
+    for name, snr in (("quiet room (30 dB)", 30), ("some noise (15 dB)", 15), ("noisy (5 dB)", 5)):
+        jobs += [(name, positive[i][1], snr) for i in rng.choice(len(positive), 300, replace=False)]
+    jobs += [(f"no: {negative[i][0]}", negative[i][1], 20) for i in rng.choice(len(negative), 900, replace=False)]
+    jobs += [("your recordings", clip, 20) for _, clip in recordings]
+
+    results = defaultdict(list)
+    with ProcessPoolExecutor(WORKERS) as pool:
+        for part in pool.map(stream, [jobs[i::WORKERS] for i in range(WORKERS)], range(WORKERS)):
+            for label, score in part:
+                results[label].append(score > THRESHOLD)
+
+    print("\nDetected, on voices never used in training:")
+    for label, hits in results.items():
+        if not label.startswith("no: "):
+            print(f"  {label}: {np.mean(hits):.1%} of {len(hits)}")
+
+    wrong = {label[4:]: hits for label, hits in results.items() if label.startswith("no: ")}
+    for title, chosen in (("trained on", NEGATIVE), ("never seen", NEGATIVE_UNSEEN)):
+        hits = [h for phrase, group in wrong.items() if phrase in chosen for h in group]
+        print(f"False triggers on other phrases ({title}): {np.mean(hits):.1%} of {len(hits)}")
+    for phrase, hits in sorted(wrong.items(), key=lambda item: -np.mean(item[1]))[:8]:
+        if any(hits):
+            print(f"  {phrase!r}: {sum(hits)} of {len(hits)}")
+
+    session = onnxruntime.InferenceSession(str(OUTPUT), providers=["CPUExecutionProvider"])
+    windows = validation_windows("test")
+    scores = np.array([session.run(None, {"input": windows[i:i + 1]})[0][0, 0] for i in range(len(windows))])
+    print(f"Unseen conversation and music, {len(scores) * FRAME_SECONDS / 3600:.1f} hours:")
+    for threshold in (0.3, 0.5, 0.7, 0.9):
+        print(f"  threshold {threshold}: {false_alarms_per_hour(scores, threshold):.2f} false alarms per hour")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Train the Hey Lumi wake word model")
+    parser.add_argument("stage", choices=["download", "generate", "train", "evaluate"])
+    parser.add_argument("--steps", type=int, default=15000)
+    args = parser.parse_args()
+    if args.stage == "train":
+        train(args.steps)
+    else:
+        {"download": download, "generate": generate, "evaluate": evaluate}[args.stage]()
