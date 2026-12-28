@@ -71,13 +71,28 @@ NEGATIVE = [
     "The meeting has been moved to Thursday afternoon", "She said the movie was really good",
     "Let me know when you get home", "I'm going to the shop, do you need anything",
 ]
-# Only ever used for testing
-NEGATIVE_UNSEEN = [
-    "Hey Loretta", "Hey Lulu", "Hey Jamie", "Hey Amy", "Hey Lou, meet me", "a doomy song", "hey, blue one",
-    "They threw me out", "Paloma", "hey, room eight", "It's too gloomy in here", "Lumi can tell the time",
+# "Hey" plus something else, so the model can't rely on "Hey" alone
+NEGATIVE += [f"Hey {word}" for word in """
+Amy Jamie Emmy Mimi Sammy Remy Romeo Mummy Maisie Lucas Luke Lou-Anne Lulu Lola Loretta Lena Leo Lizzie Lauren
+Liam Logan Molly Milly Mia Maya Emily Emma Anna Hannah Sarah Sophie Susie Suzy Judy Trudy Rudy Zoe Chloe Joey Bruno
+Hugo Cooper Tony Danny Johnny Ravi Rahul Priya Mohammed Ahmed Siri buddy everyone there guys mate dude roomie
+""".split()]
+NEGATIVE += [
+    "Hey Lou, meet me", "Hey Lou, me too", "Hey Lou, move it", "Hey Sue, meet me", "Hey, room eight", "Hey, room me",
+    "Hey, blue one", "Hey, blue moon", "Hey, too many", "Hey, do me", "Hey, new me", "Hey, who made this", "Hey, movie time",
+    "Hey, you mean it", "Hey, I knew many of them", "Hey, loosen it", "Hey, look", "Hey, let's go", "Hey, leave me alone",
+    "Hey, come here", "Hey, what's up", "Hey, wait for me", "Hey, can you help me", "Hey, give me that",
+    "a doomy song", "They threw me out", "Paloma", "It's too gloomy in here", "Lumi can tell the time",
+    "They do mean it", "day to me", "pay you me", "stay, loony", "play Lumi", "they, Lumi", "okay Lumi", "hi Lumi",
     "Do you want coffee or tea", "I can't find my keys anywhere", "The train leaves at half past nine",
 ]
-
+# Only ever used for testing. If you move one of these into training, replace it with a new phrase.
+NEGATIVE_UNSEEN = [
+    "Hey Louisa", "Hey Lewis", "Hey Jeremy", "Hey Naomi and Tom", "Hey Tammy", "Hey Lucy, meet me", "Hey, two minutes",
+    "Hey, blooming lovely", "Hey, newbie", "Hey Stuart", "He may lose me", "They consume it", "Costume party",
+    "Say hello to me", "The room is empty", "Could you pass the salt", "My phone battery is almost dead",
+    "We watched a film about penguins",
+]
 
 # ---------------------------------------------------------------- download
 
@@ -126,7 +141,7 @@ def trim(audio, level=0.02):
     loud = np.flatnonzero(np.abs(audio) > level * np.abs(audio).max())
     return audio[loud[0]:loud[-1] + 1] if len(loud) else audio
 
-def generate_voice(voice, seed, count):
+def generate_voice(voice, kind, seed, count):
     """Say random phrases with random speakers of one voice file."""
     import onnxruntime
     from piper_tts import PiperVoice, SynthesisConfig
@@ -140,10 +155,9 @@ def generate_voice(voice, seed, count):
     speakers = model.config.num_speakers
     clips = defaultdict(list)
 
-    for i in range(count):
+    for _ in range(count):
         speaker = int(rng.integers(speakers))
         split = speaker_split(voice, speaker, speakers)
-        kind = "positive" if i % 2 else "negative"
         phrases = POSITIVE if kind == "positive" else NEGATIVE
         if kind == "negative" and split == "test" and rng.random() < 0.5:
             phrases = NEGATIVE_UNSEEN
@@ -163,21 +177,25 @@ def generate_voice(voice, seed, count):
     return clips
 
 def generate():
-    jobs = [("en_US-libritts_r-medium", 1800)] * 8 + [("en_GB-vctk-medium", 1500)] * 3
-    jobs += [("en_US-l2arctic-medium", 2000)] * 2 + [("en_US-arctic-medium", 2000)]
-    jobs += [(voice, 400) for voice in VOICES[4:]]
+    """Makes whichever clips are missing. Delete a .npz file in training/data to redo it."""
+    batches = [("en_US-libritts_r-medium", 900)] * 8 + [("en_GB-vctk-medium", 750)] * 3
+    batches += [("en_US-l2arctic-medium", 1000)] * 2 + [("en_US-arctic-medium", 1000)]
+    batches += [(voice, 200) for voice in VOICES[4:]]
 
-    everything = defaultdict(list)
-    with ProcessPoolExecutor(WORKERS) as pool:
-        runs = [pool.submit(generate_voice, voice, seed, count) for seed, (voice, count) in enumerate(jobs)]
-        for done, run in enumerate(runs, 1):
-            for name, clips in run.result().items():
-                everything[name] += clips
-            print(f"{done}/{len(runs)} batches", flush=True)
-
-    for name, clips in everything.items():
-        save_clips(DATA / f"{name}.npz", clips)
-        print(name, len(clips))
+    for kind, amount in (("positive", 1), ("negative", 2)):
+        if (DATA / f"train_{kind}.npz").exists():
+            continue
+        everything = defaultdict(list)
+        with ProcessPoolExecutor(WORKERS) as pool:
+            runs = [pool.submit(generate_voice, voice, kind, seed, count * amount)
+                    for seed, (voice, count) in enumerate(batches)]
+            for done, run in enumerate(runs, 1):
+                for name, clips in run.result().items():
+                    everything[name] += clips
+                print(f"{kind}: {done}/{len(runs)} batches", flush=True)
+        for name, clips in everything.items():
+            save_clips(DATA / f"{name}.npz", clips)
+            print(name, len(clips))
 
 def save_clips(path, clips):
     np.savez(path, phrases=np.array([p for p, _ in clips]),
@@ -342,11 +360,14 @@ def train(steps):
         model.train()
         return result
 
+    hard = None
     best, best_state = -np.inf, None
     for step in range(1, steps + 1):
         start = rng.integers(len(ambient) - 64, size=16)  # short runs keep disk reads cheap
         parts = [positive[rng.integers(len(positive), size=128)], negative[rng.integers(len(negative), size=256)],
                  *[ambient[s:s + 64] for s in start]]
+        if hard is not None:
+            parts.append(hard[rng.integers(len(hard), size=256)])
         if recorded is not None:
             parts[0] = np.concatenate([parts[0], recorded[rng.integers(len(recorded), size=64)]])
         x = torch.from_numpy(np.concatenate(parts).astype(np.float32))
@@ -364,6 +385,9 @@ def train(steps):
         optimizer.step()
         schedule.step()
 
+        if step % 3000 == 0:  # collect the background audio that fools the model most
+            hard = ambient[np.sort(np.argsort(score(ambient))[-10000:])]
+
         if step % 1000 == 0:
             recall = float((score(dev_positive) > THRESHOLD).mean())
             confused = float((score(dev_negative) > THRESHOLD).mean())
@@ -375,6 +399,12 @@ def train(steps):
                 best, best_state = quality, {k: v.clone() for k, v in model.state_dict().items()}
 
     model.load_state_dict(best_state)
+    scores = score(dev_positive), score(dev_negative), score(dev_ambient)
+    print("Choosing DETECTION_THRESHOLD (dev voices):")
+    for threshold in (0.3, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95):
+        print(f"  {threshold}: detects {(scores[0] > threshold).mean():.1%}, "
+              f"sound-alikes {(scores[1] > threshold).mean():.1%}, "
+              f"false alarms/hour {false_alarms_per_hour(scores[2], threshold):.2f}")
     export(model.eval())
 
 def export(model):
@@ -403,7 +433,6 @@ def stream(jobs, seed):
     return results
 
 def evaluate():
-    import onnxruntime
     rng = np.random.default_rng(1)
     positive = load_clips("test_positive")
     negative = load_clips("test_negative")
@@ -415,31 +444,41 @@ def evaluate():
     jobs += [(f"no: {negative[i][0]}", negative[i][1], 20) for i in rng.choice(len(negative), 900, replace=False)]
     jobs += [("your recordings", clip, 20) for _, clip in recordings]
 
+    windows = validation_windows("test")
     results = defaultdict(list)
     with ProcessPoolExecutor(WORKERS) as pool:
+        ambient = [pool.submit(score_validation, i) for i in range(WORKERS)]
         for part in pool.map(stream, [jobs[i::WORKERS] for i in range(WORKERS)], range(WORKERS)):
             for label, score in part:
-                results[label].append(score > THRESHOLD)
+                results[label].append(score)
+        ambient = np.concatenate([run.result() for run in ambient])
+    assert len(ambient) == len(windows)
 
-    print("\nDetected, on voices never used in training:")
-    for label, hits in results.items():
-        if not label.startswith("no: "):
-            print(f"  {label}: {np.mean(hits):.1%} of {len(hits)}")
+    hours = len(ambient) * FRAME_SECONDS / 3600
+    for threshold in (0.5, 0.7, 0.8, 0.9):
+        print(f"\nThreshold {threshold}, on voices never used in training")
+        for label, scores in results.items():
+            if not label.startswith("no: "):
+                print(f"  detects, {label}: {np.mean(np.array(scores) > threshold):.1%} of {len(scores)}")
+        for title, chosen in (("trained on", NEGATIVE), ("never seen", NEGATIVE_UNSEEN)):
+            scores = np.array([x for phrase in set(chosen) for x in results.get(f"no: {phrase}", [])])
+            print(f"  false triggers on other phrases ({title}): {np.mean(scores > threshold):.1%} of {len(scores)}")
+        print(f"  false alarms per hour, over {hours:.1f} h of conversation and music: "
+              f"{false_alarms_per_hour(ambient, threshold):.2f}")
 
-    wrong = {label[4:]: hits for label, hits in results.items() if label.startswith("no: ")}
-    for title, chosen in (("trained on", NEGATIVE), ("never seen", NEGATIVE_UNSEEN)):
-        hits = [h for phrase, group in wrong.items() if phrase in chosen for h in group]
-        print(f"False triggers on other phrases ({title}): {np.mean(hits):.1%} of {len(hits)}")
-    for phrase, hits in sorted(wrong.items(), key=lambda item: -np.mean(item[1]))[:8]:
-        if any(hits):
-            print(f"  {phrase!r}: {sum(hits)} of {len(hits)}")
+    print("\nMost confusing phrases (average score):")
+    wrong = {label[4:]: np.mean(x) for label, x in results.items() if label.startswith("no: ")}
+    for phrase, score in sorted(wrong.items(), key=lambda item: -item[1])[:10]:
+        print(f"  {score:.2f} {phrase}")
 
-    session = onnxruntime.InferenceSession(str(OUTPUT), providers=["CPUExecutionProvider"])
+def score_validation(part):
+    import onnxruntime
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 1
+    session = onnxruntime.InferenceSession(str(OUTPUT), options, providers=["CPUExecutionProvider"])
     windows = validation_windows("test")
-    scores = np.array([session.run(None, {"input": windows[i:i + 1]})[0][0, 0] for i in range(len(windows))])
-    print(f"Unseen conversation and music, {len(scores) * FRAME_SECONDS / 3600:.1f} hours:")
-    for threshold in (0.3, 0.5, 0.7, 0.9):
-        print(f"  threshold {threshold}: {false_alarms_per_hour(scores, threshold):.2f} false alarms per hour")
+    chunk = np.array_split(np.arange(len(windows)), WORKERS)[part]
+    return np.array([session.run(None, {"input": windows[i:i + 1]})[0][0, 0] for i in chunk])
 
 
 if __name__ == "__main__":
