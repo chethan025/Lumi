@@ -1,12 +1,18 @@
 import subprocess
 
+def launch(command, name):
+    try:
+        subprocess.Popen([command])
+    except OSError:
+        return f"I couldn't open {name}. Is it installed?"
+
+    return f"Opening {name}"
+
 def open_app(text):
     if "firefox" in text:
-        subprocess.Popen(["firefox"])
-        return "Opening Firefox"
+        return launch("firefox", "Firefox")
 
     if "terminal" in text:
-        subprocess.Popen(["gnome-terminal"])
-        return "Opening Terminal"
+        return launch("gnome-terminal", "Terminal")
 
     return "I don't know how to open that yet."

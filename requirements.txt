@@ -1,8 +1,10 @@
-python-dotenv
+# av 19 removed an argument that faster-whisper 1.2.1 still uses
+av<19
+faster-whisper
+numpy
+# 0.4.0 bundles its models; 0.6.0 needs tflite-runtime, which has no wheels for newer Python on Linux
+openwakeword==0.4.0
+piper-tts
+rich
 sounddevice
 soundfile
-numpy
-scipy
-pyaudio
-playsound==1.2.2
-rich

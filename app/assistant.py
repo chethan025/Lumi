@@ -5,9 +5,9 @@ import sounddevice as sd
 import soundfile as sf
 from rich.console import Console
 
-from openwakeword.model import Model
 from audio.stt import STT
 from audio.tts import speak
+from audio.wakeword import load_wakeword_model, reset_detector
 
 from core.router import route_command
 
@@ -46,7 +46,7 @@ def main():
     console.print("[bold cyan]Lumi Assistant v0.1[/bold cyan]")
 
     # Wake word model
-    model = Model()  # later replace with your custom lumi model
+    model = load_wakeword_model()
 
     # STT
     stt = STT("small")
@@ -85,6 +85,10 @@ def main():
                     speak(response)
 
                     time.sleep(1)
+
+                    # Forget everything heard while busy, including Lumi's own voice
+                    reset_detector(model, audio_queue)
+                    break
 
 if __name__ == "__main__":
     main()

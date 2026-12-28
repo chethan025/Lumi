@@ -4,7 +4,7 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
 
 ## Features
 
-- **Wake Word Detection**: Uses OpenWakeWord for detecting wake words like "Lumi" or "Alexa".
+- **Wake Word Detection**: Uses OpenWakeWord. Responds to its stock wake words (such as "Alexa" or "Hey Jarvis") until you add a custom "Hey Lumi" model.
 - **Speech-to-Text**: Powered by Whisper (small model) for accurate transcription.
 - **Text-to-Speech**: Uses ONNX models for natural speech synthesis.
 - **Intent Routing**: Processes commands and routes to appropriate skills.
@@ -19,12 +19,19 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
 2. Create a virtual environment: `python -m venv .venv`
 3. Activate: `source .venv/bin/activate`
 4. Install dependencies: `pip install -r requirements.txt`
+5. Download the voice: `python -m piper.download_voices en_US-hfc_female-medium --download-dir models/tts`
 
-Note: Additional dependencies like `openwakeword`, `onnxruntime` may need to be installed separately if not in requirements.txt.
+On Debian/Ubuntu, audio also needs these system packages: `sudo apt install libportaudio2 alsa-utils`
+
+The Whisper model downloads automatically the first time you run Lumi.
+
+### Custom wake word
+
+Train a "Hey Lumi" model with openWakeWord, export it as ONNX and save it as `models/wakeword/hey_lumi.onnx`. Lumi then listens for it instead of the stock wake words. The path is set in `app/config.py`.
 
 ## Usage
 
-Run the assistant: `python app/assistant.py`
+Run the assistant from the project root: `python app/assistant.py`
 
 It will listen for the wake word, then process voice commands.
 
@@ -32,7 +39,7 @@ It will listen for the wake word, then process voice commands.
 
 - `app/`: Main application
   - `assistant.py`: Main loop for wake word detection and command processing
-  - `config.py`: Configuration (currently empty)
+  - `config.py`: Configuration (wake word model path)
   - `main.py`: Placeholder entry point
   - `audio/`: Audio processing modules
     - `mic.py`: Microphone handling
