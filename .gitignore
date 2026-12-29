@@ -143,3 +143,7 @@ Trash/
 
 # Wake word training data
 training/data/
+
+# Kitten-TTS environment and GPU build
+.venv-tts/
+.kitten-gpu/

@@ -1,12 +1,12 @@
-from faster_whisper import WhisperModel
+from .whisper import load_whisper
 
 class STT:
     def __init__(self, model_size="small"):
         print("Loading Whisper model...")
-        self.model = WhisperModel(model_size, compute_type="int8")
+        self.model = load_whisper(model_size)
 
     def transcribe(self, audio_path):
-        segments, _ = self.model.transcribe(audio_path)
+        segments, _ = self.model.transcribe(audio_path, language="en")
 
         text = ""
         for segment in segments:

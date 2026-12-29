@@ -1,31 +1,127 @@
+import hashlib
+import json
+import os
 import subprocess
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from config import KITTEN_GPU, KITTEN_PYTHON, KITTEN_THREADS, KITTEN_VOICE, VOICE_CACHE
+from core.response import emotion_for
 
 MODEL_PATH = "models/tts/en_US-hfc_female-medium.onnx"
 
+# Ways to run Kitten, best first. Both take the same jobs and give the same answers.
+KITTEN_VERSIONS = [
+    ("GPU", KITTEN_GPU / "kitten-tts", [
+        "--serve", "--offline", "--model", KITTEN_GPU / "model-q4_0.gguf", "--gpu-layers", "99",
+        # The best quality. The "student_w4" decoder and "--no-reference" are faster, but sound robotic.
+        "--decoder", "default", "--voice", KITTEN_VOICE, "--preset", "stable", "--threads", str(KITTEN_THREADS)]),
+    ("CPU", KITTEN_PYTHON, [
+        Path(__file__).with_name("kitten_server.py"), KITTEN_VOICE, str(KITTEN_THREADS)]),
+]
+
+# The GTX 10 series gives wrong numbers with this feature on, which crashes Kitten
+KITTEN_ENV = {**os.environ, "GGML_VK_DISABLE_INTEGER_DOT_PRODUCT": "1"}
+
+MAX_PAUSE = 0.16  # seconds of silence between words
+QUIET = 0.015  # anything softer counts as silence
+
+kitten = None
+
+def start_kitten():
+    """Start loading the best version of Kitten that hasn't failed yet, in the background."""
+    global kitten
+    kitten = None
+    while KITTEN_VERSIONS:
+        name, program, options = KITTEN_VERSIONS.pop(0)
+        if program.exists():
+            print(f"Kitten voice: using {name}")
+            kitten = subprocess.Popen(
+                [program, *options], env=KITTEN_ENV, text=True,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            kitten.ready = False
+            return
+    print("Kitten isn't available, using Piper.")
+
+def shorten_pauses(path):
+    """Cut long pauses at commas and full stops, and the silence at the start and end."""
+    audio, rate = sf.read(path, dtype="float32")
+    size = rate // 100  # 10 ms at a time
+    frames = audio[:len(audio) // size * size].reshape(-1, size)
+    loud = np.flatnonzero(np.abs(frames).max(axis=1) > QUIET)
+    if len(loud) == 0:
+        return
+    edge = int(MAX_PAUSE * 100 / 2)  # how much silence to leave next to speech
+    keep = np.zeros(len(frames), bool)
+    for i in loud:
+        keep[max(0, i - edge):i + edge + 1] = True
+    part = f"{path}.part"
+    sf.write(part, frames[keep].flatten(), rate, format="WAV", subtype="PCM_16")
+    os.replace(part, path)
+
+def kitten_audio(text):
+    """The reply as a sound file, or None if Kitten can't make it. Each reply is only made once."""
+    text = f"[{emotion_for(text)}] {text}"
+    path = VOICE_CACHE / KITTEN_VOICE / f"{hashlib.sha1(text.encode()).hexdigest()}.wav"
+    return kitten_make(text, path)
+
+def kitten_make(text, path):
+    """Save the text, which may start with an [emotion], as a sound file unless it's already there."""
+    if path.exists():
+        return path
+    if kitten is None:
+        return None
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    print("Preparing the voice, a new reply takes a while...")
+    try:
+        if not kitten.ready:
+            kitten.ready = kitten.stdout.readline().strip() == "ready"
+        kitten.stdin.write(json.dumps({"text": text, "path": str(path)}) + "\n")
+        kitten.stdin.flush()
+        answer = kitten.stdout.readline().strip()
+    except OSError:
+        answer = ""
+    if not answer:
+        print("Kitten stopped working, using Piper for this reply.")
+        start_kitten()
+    if answer != "done":
+        return None
+    shorten_pauses(path)
+    return path
+
 def speak(text: str):
     try:
-        command = [
-            "piper",
-            "--model", MODEL_PATH,
-            "--output-raw"
-        ]
-
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE
-        )
-
-        # Send text to Piper
-        audio, _ = process.communicate(input=text.encode())
-
-        # Play audio using aplay
-        player = subprocess.Popen(
-            ["aplay", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
-            stdin=subprocess.PIPE
-        )
-
-        player.communicate(audio)
-
+        audio = kitten_audio(text)
+        if audio:
+            subprocess.run(["aplay", "-q", audio])
+        else:
+            speak_with_piper(text)
     except Exception as e:
         print(f"TTS Error: {e}")
+
+def speak_with_piper(text):
+    command = [
+        "piper",
+        "--model", MODEL_PATH,
+        "--output-raw"
+    ]
+
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE
+    )
+
+    # Send text to Piper
+    audio, _ = process.communicate(input=text.encode())
+
+    # Play audio using aplay
+    player = subprocess.Popen(
+        ["aplay", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
+        stdin=subprocess.PIPE
+    )
+
+    player.communicate(audio)

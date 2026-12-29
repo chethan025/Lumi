@@ -1,8 +1,8 @@
 """Decides when somebody has said the wake word.
 
 "Lumi" is short, so a detector alone either misses it or goes off too often.
-Instead a sensitive detector flags anything that might be "Lumi", and a small
-Whisper model then checks the last two seconds before Lumi responds. If Whisper says
+Instead a sensitive detector flags anything that might be "Lumi", an optional
+check trained on your voice filters out words like "gloomy", and Whisper then checks the last two seconds before Lumi responds. If Whisper says
 no, it gets a second look a moment later at just the end, in case the word
 wasn't finished or the words before it were confusing.
 """
@@ -13,7 +13,7 @@ from collections import deque
 import numpy as np
 from openwakeword.model import Model
 
-from config import WAKEWORD_MODEL, WAKEWORD_THRESHOLD
+from config import VOICE_MODEL, VOICE_THRESHOLD, WAKEWORD_MODEL, WAKEWORD_THRESHOLD
 
 SAMPLE_RATE = 16000
 BLOCKSIZE = 1280  # 80 ms
@@ -26,25 +26,29 @@ SECOND_BLOCKS = 15  # 1.2 s for the second look
 IGNORE_BLOCKS = 6   # after a wrong guess, don't check the same sound again
 RESET_BLOCKS = 50   # longer than the audio window the models look at
 
-# Whisper sometimes joins words, as in "yolumi". "loomy" must stand alone, or "gloomy" would match.
-NAME = re.compile(r"(lumi|loomi)\b|\b(lumie|lumy|loomie|loomy|loomey)\b")
+# Whisper sometimes joins words, as in "yolumi". Everything else must stand alone, or "gloomy" would match.
+NAME = re.compile(r"(?<![bgpfs])lumi\b|\b(lumie|lumy|loomi|loomie|loomy|loomey)\b")
 
 
 class WakeListener:
     def __init__(self, threads=2):
         self.custom = WAKEWORD_MODEL.exists()
         if self.custom:
-            from faster_whisper import WhisperModel
+            from audio.whisper import load_whisper
             self.model = Model([str(WAKEWORD_MODEL)])
-            self.checker = WhisperModel("tiny.en", compute_type="int8", cpu_threads=threads)
+            self.checker = load_whisper("small", cpu_size="tiny.en", cpu_threads=threads)
         else:
             print(f"No custom wake word model at {WAKEWORD_MODEL}, using stock wake words.")
             self.model = Model()
+        self.voice = np.load(VOICE_MODEL) if self.custom and VOICE_MODEL.exists() else None
+        if self.voice is not None:
+            self.voice = self.voice["weights"], self.voice["bias"]
         self.names = list(self.model.models)
         self.recent = deque(maxlen=RECENT_BLOCKS)
         self.waiting = 0
         self.second_look = False
         self.ignoring = 0
+        self.voice_score = 0.0
         self.guesses = 0  # how often the detector asked for a check
 
     def hear(self, block):
@@ -54,7 +58,12 @@ class WakeListener:
 
         if self.waiting:
             self.waiting -= 1
+            if not self.second_look:
+                self.voice_score = max(self.voice_score, self.score_voice())
             if self.waiting == 0:
+                if self.voice_score < VOICE_THRESHOLD:
+                    self.ignoring = IGNORE_BLOCKS
+                    return None
                 if self.is_lumi(SECOND_BLOCKS if self.second_look else RECENT_BLOCKS):
                     return "Lumi"
                 if self.second_look:
@@ -75,7 +84,16 @@ class WakeListener:
             self.guesses += 1
             self.waiting = WAIT_BLOCKS
             self.second_look = False
+            self.voice_score = self.score_voice()
         return None
+
+    def score_voice(self):
+        """How much this sounds like you saying "Lumi", from 0 to 1."""
+        if self.voice is None:
+            return 1.0
+        weights, bias = self.voice
+        heard = self.model.preprocessor.get_features(16).flatten()
+        return float(1 / (1 + np.exp(-(heard @ weights + bias))))
 
     def is_lumi(self, blocks):
         audio = np.concatenate(list(self.recent)[-blocks:]).astype(np.float32) / 32768
