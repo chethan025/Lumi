@@ -1,0 +1,94 @@
+--- a/tools/kitten-tts/main.cpp
++++ b/tools/kitten-tts/main.cpp
+@@ -3,7 +3,9 @@
+ #include "sampling.h"
+ #include "decoder.h"
+ #include "assets.h"
++#include <algorithm>
+ #include <chrono>
++#include <cmath>
+ #include <clocale>
+ #include <cstring>
+ #include <filesystem>
+@@ -19,12 +21,13 @@
+ }
+ static void write_json(const std::string & path,const json & j) { std::ofstream f(path); f<<j.dump(2)<<'\n';if(!f) throw std::runtime_error("cannot write "+path); }
+ static void write_wav(const std::string & path,const std::vector<float> & audio) {
+-    std::ofstream f(path,std::ios::binary);
++    std::ofstream f(path+".part",std::ios::binary);
+     auto u16=[&](uint16_t v){ f.put(v&255);f.put(v>>8); };
+     auto u32=[&](uint32_t v){ for(int i=0;i<4;++i) f.put((v>>(i*8))&255); };
+-    f.write("RIFF",4);u32(36+audio.size()*4);f.write("WAVEfmt ",8);u32(16);u16(3);u16(1);u32(24000);u32(96000);u16(4);u16(32);
+-    f.write("data",4);u32(audio.size()*4);
+-    for(float x:audio) {uint32_t bits; std::memcpy(&bits,&x,4);u32(bits);}
++    f.write("RIFF",4);u32(36+audio.size()*2);f.write("WAVEfmt ",8);u32(16);u16(1);u16(1);u32(24000);u32(48000);u16(2);u16(16);
++    f.write("data",4);u32(audio.size()*2);
++    for(float x:audio) u16(uint16_t(int16_t(std::lround(std::clamp(x,-1.f,1.f)*32767))));
++    f.close();if(f) std::filesystem::rename(path+".part",path);
+     if(!f) throw std::runtime_error("cannot write "+path);
+ }
+ static std::vector<int> tokenize(const llama_vocab * vocab,const std::string & text) {
+@@ -44,7 +47,7 @@
+     std::setlocale(LC_ALL,"C.UTF-8");
+     try { std::locale::global(std::locale("C.UTF-8")); } catch (const std::runtime_error &) {}
+     std::map<std::string,std::string> args;
+-    const std::vector<std::string> flags={"--download-only","--offline","--no-normalize","--no-reference","--no-repack","--greedy","--tokens-only","--frontend","--help"};
++    const std::vector<std::string> flags={"--download-only","--offline","--no-normalize","--no-reference","--no-repack","--greedy","--tokens-only","--frontend","--help","--serve"};
+     for(int i=1;i<argc;++i) {
+         std::string key=argv[i];
+         if(std::find(flags.begin(),flags.end(),key)!=flags.end()) args[key]="1";
+@@ -70,8 +73,10 @@
+         return 0;
+     }
+     auto get=[&](const std::string & key,const std::string & fallback){auto it=args.find(key);return it==args.end()?fallback:it->second;};
+-    const std::vector<std::string> known={"--repo","--revision","--decoder","--cache-dir","--assets","--model","--text","--voice","--output","--data","--threads","--decoder-threads","--seed","--preset","--max-tokens","--temperature","--top-k","--top-p","--min-p","--repetition-penalty","--repetition-window","--run-penalty","--run-grace","--chunk-chars","--chunk-min-chars","--chunk-gap","--report","--logits","--force-tokens","--decode-tokens","--repeat"};
++    const std::vector<std::string> known={"--repo","--revision","--decoder","--cache-dir","--assets","--model","--text","--voice","--output","--data","--threads","--decoder-threads","--seed","--preset","--max-tokens","--temperature","--top-k","--top-p","--min-p","--repetition-penalty","--repetition-window","--run-penalty","--run-grace","--chunk-chars","--chunk-min-chars","--chunk-gap","--report","--logits","--force-tokens","--decode-tokens","--repeat","--gpu-layers"};
+     for(auto & a:args) if(std::find(flags.begin(),flags.end(),a.first)==flags.end() && std::find(known.begin(),known.end(),a.first)==known.end()) throw std::runtime_error("unknown option "+a.first);
++    const bool serve=args.count("--serve");
++    if(serve) args["--text"]="Hello.";
+     kitten_text_processing::Normalizer normalizer(get("--data",KITTEN_DEFAULT_DATA));
+     if(args.count("--frontend")) {
+         std::string line;
+@@ -144,7 +149,7 @@
+     settings.run_penalty=std::stof(get("--run-penalty","1.3"));settings.grace=std::stoi(get("--run-grace","10"));
+     if(!std::isfinite(settings.temperature) || settings.temperature<=0 || settings.top_k<0 || !(settings.top_p>0 && settings.top_p<=1) || !(settings.min_p>=0 && settings.min_p<=1) || !std::isfinite(settings.repetition) || settings.repetition<=0 || !std::isfinite(settings.run_penalty) || settings.run_penalty<0 || settings.grace<1) throw std::runtime_error("invalid sampling settings");
+     ggml_backend_load_all();llama_backend_init();
+-    auto mp=llama_model_default_params();mp.n_gpu_layers=0;mp.use_extra_bufts=!args.count("--no-repack");
++    auto mp=llama_model_default_params();mp.n_gpu_layers=std::stoi(get("--gpu-layers","0"));mp.use_extra_bufts=!args.count("--no-repack");
+     std::unique_ptr<llama_model,decltype(&llama_model_free)> model(llama_model_load_from_file(assets.model.c_str(),mp),llama_model_free);
+     if(!model) throw std::runtime_error("cannot load language model");
+     auto vocab=llama_model_get_vocab(model.get());int n_vocab=llama_vocab_n_tokens(vocab);
+@@ -166,7 +171,22 @@
+     if(args.count("--force-tokens")) {forced=read_json(args.at("--force-tokens")).get<std::vector<int>>();if(chunks.size()!=1) throw std::runtime_error("teacher forcing requires one chunk");}
+     int repeats=std::stoi(get("--repeat","1"));
+     if(repeats<1 || repeats>100) throw std::runtime_error("repeat must be 1..100");
+-    for(int repeat=0;repeat<repeats;++repeat) {
++    if(serve) {
++        // The decoder is slow the first two times it runs, so do that before the first reply
++        if(decoder) for(int i=0;i<2;++i) decoder->decode(std::vector<int>(ref_audio.begin(),ref_audio.begin()+std::min(size_t(50+i*20),ref_audio.size())),ref.dump());
++        std::cout<<"ready"<<std::endl;
++    }
++    for(int repeat=0;serve || repeat<repeats;++repeat) {
++    if(serve) {
++        // One JSON line per reply: {"text": ..., "path": ...}
++        std::string line; if(!std::getline(std::cin,line)) break;
++        auto job=json::parse(line);args["--text"]=job.at("text");args["--output"]=job.at("path");
++        spoken=kitten::normalize(args.at("--text"),normalizer,!args.count("--no-normalize"));
++        chunks=kitten::split(spoken,chunk_chars,chunk_min);
++        if(chunks.empty()) {std::cout<<"failed"<<std::endl;continue;}
++        emotion.clear();
++        if(kitten::has_expression(args.at("--text")) && gen.contains("emotion_control")) emotion=tokenize(vocab,gen.at("emotion_control"));
++    }
+     waves.clear(); report["chunks"]=json::array(); report["iteration"]=repeat+1; report["seed"]=seed; rng.seed(seed);
+     if(decoder) decoder->seed(seed);
+     double lm_seconds=0,decoder_seconds=0;size_t total_tokens=0;
+@@ -207,7 +227,8 @@
+     report["lm_seconds"]=lm_seconds;report["decoder_seconds"]=decoder_seconds;report["generated_tokens"]=total_tokens;
+     if(decoder) {auto audio=kitten::join(waves,gap);write_wav(get("--output","output.wav"),audio);report["audio_seconds"]=audio.size()/24000.0;report["rtf"]=(lm_seconds+decoder_seconds)/(audio.size()/24000.0);}
+     if(args.count("--report")) write_json(args.at("--report"),report);
+-    std::cout<<report.dump(2)<<'\n';
++    if(serve) {std::cerr<<"lm "<<lm_seconds<<" decoder "<<decoder_seconds<<" audio "<<report["audio_seconds"]<<std::endl;std::cout<<"done"<<std::endl;}
++    else std::cout<<report.dump(2)<<'\n';
+     }
+     return 0;
+ } catch(const std::exception & e) {std::cerr<<"kitten-tts: "<<e.what()<<'\n';return 1;}

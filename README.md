@@ -5,13 +5,21 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
 ## Features
 
 - **Wake Word Detection**: Say "Lumi", with or without anything before it. Uses OpenWakeWord, double-checked by Whisper.
-- **Speech-to-Text**: Powered by Whisper (small model) for accurate transcription.
-- **Text-to-Speech**: Uses ONNX models for natural speech synthesis.
+- **Speech-to-Text**: Whisper (small model), in English. Stops recording when you stop talking.
+- **Text-to-Speech**: Kitten-TTS 2, with emotions, or Piper if Kitten isn't installed.
+- **Greetings**: A chime and a random cheeky line when Lumi hears its name.
+- **GPU support**: Uses an NVIDIA GPU if it can, otherwise the CPU.
 - **Intent Routing**: Processes commands and routes to appropriate skills.
 - **Skills**:
-  - Time queries
-  - Application launching
-  - (Planned: Weather, System control, Screenshots)
+  - Time and date: "what time is it?"
+  - Apps: "open Firefox"
+  - Volume and brightness: "set the volume to 50", "make it dimmer"
+  - Music: "pause", "next song"
+  - Weather: "what's the weather in Mysuru?" Set `WEATHER_CITY` in `app/config.py` to leave out the city.
+  - Battery, screen lock and screenshots
+  - Shutdown: "shut down". **This doesn't ask first.** It runs `~/.local/bin/fuck`, a personal script; change `shtdwn` in `app/skills/system_skill.py` to use your own.
+
+The skills are written for Linux with GNOME. They use `wpctl`, `brightnessctl`, `playerctl` and `loginctl`.
 
 ## Installation
 
@@ -25,11 +33,57 @@ On Debian/Ubuntu, audio also needs these system packages: `sudo apt install libp
 
 The Whisper model downloads automatically the first time you run Lumi.
 
+### NVIDIA GPU (optional)
+
+Whisper needs the CUDA 12 libraries, a large download:
+
+```
+pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+```
+
+Lumi prints `Whisper small: using GPU` at startup if it worked.
+
+### Kitten voice (optional)
+
+Without this, Lumi speaks with Piper, and plays only the chime when it hears its name. Kitten runs in its own environment, from the project root:
+
+```
+python -m venv .venv-tts
+.venv-tts/bin/pip install kitten-tts-cpp==0.2.0 pyyaml --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+That runs on the CPU, where a new reply can take 10 to 35 seconds. The GPU version takes about 7 to 10 seconds on a GTX 1050 Ti, and needs about 2 GB of GPU memory together with Whisper. To build it on Fedora:
+
+```
+sudo dnf install cmake gcc-c++ patch glslc vulkan-headers vulkan-loader-devel spirv-headers-devel
+tools/kitten-gpu/build.sh
+```
+
+Then record the greetings and fixed replies, so they play instantly:
+
+```
+cd app && python -m audio.prepare_voice
+```
+
+- Every new reply is saved in `data/voice/`, so it's only slow the first time.
+- Change the voice with `KITTEN_VOICE` in `app/config.py`, and the greetings in `app/core/greetings.py`. Run `prepare_voice` again after either.
+- The GPU build uses files in `.venv-tts`, so build it again if you move the project or delete that folder.
+- Kitten's code is Apache 2.0, but its model has [its own license](https://huggingface.co/KittenML/kitten-tts-2/blob/main/LICENSE.md): free for personal use, with conditions for commercial use.
+
 ### Wake word
 
-Lumi wakes up to "Lumi", alone or after anything else ("Hey Lumi", "OK Lumi"). A small detector flags anything that might be "Lumi", then Whisper's tiny model checks it. The model lives in `models/wakeword/lumi.onnx`; without it, Lumi uses openWakeWord's stock wake words, such as "Alexa".
+Lumi wakes up to "Lumi", alone or after anything else ("Hey Lumi", "OK Lumi"). A small detector flags anything that might be "Lumi", then Whisper checks it. The model lives in `models/wakeword/lumi.onnx`; without it, Lumi uses openWakeWord's stock wake words, such as "Alexa".
 
-To adapt it to your voice, record yourself with `python record_positive.py`, then retrain (needs about 10 GB of disk, no GPU):
+If words like "gloomy" wake Lumi, teach it your voice. Put at least 20 recordings of you saying "Lumi" in `training_dataset/wakeword/lumi/positive` (`python record_positive.py` helps), and at least 20 of similar words in `negative`, as 2-second, 16 kHz mono WAV files. Then:
+
+```
+pip install -r training/requirements.txt
+python training/train_voice.py
+```
+
+This takes a few minutes and writes `models/wakeword/my_voice.npz`, which stays on your computer.
+
+To retrain the detector itself (needs about 10 GB of disk, no GPU):
 
 ```
 pip install -r training/requirements.txt
@@ -47,43 +101,97 @@ The model was trained partly on data licensed for non-commercial use only (openW
 
 Run the assistant from the project root: `python app/assistant.py`
 
-It will listen for the wake word, then process voice commands.
+Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you off, raise `PAUSE_SECONDS` in `app/assistant.py`.
 
 ## Project Structure
 
 - `app/`: Main application
   - `assistant.py`: Main loop for wake word detection and command processing
-  - `config.py`: Configuration (wake word model path)
+  - `config.py`: Settings
   - `main.py`: Placeholder entry point
   - `audio/`: Audio processing modules
     - `mic.py`: Microphone handling
     - `stt.py`: Speech-to-text using Whisper
-    - `tts.py`: Text-to-speech using ONNX
+    - `whisper.py`: Loads Whisper on the GPU or CPU
+    - `tts.py`: Text-to-speech using Kitten or Piper
+    - `kitten_server.py`: Runs Kitten on the CPU
+    - `prepare_voice.py`: Records the fixed replies ahead of time
+    - `tone.py`: The chime and greeting
     - `listener.py`: Wake word detection
     - `wakeword.py`: Try the wake word on its own
   - `core/`: Core logic
     - `intent_parser.py`: Intent parsing
-    - `response.py`: Response generation
+    - `greetings.py`: What Lumi says after the chime
+    - `response.py`: The emotion for each reply
     - `router.py`: Command routing to skills
     - `state.py`: State management
-- `skills/`: Skill implementations
-  - `time_skill.py`: Time queries
-  - `app_launcher.py`: Application launching
-- `utils/`: Utilities
-  - `helpers.py`: Helper functions
-  - `logger.py`: Logging
+  - `skills/`: Skill implementations
+    - `time_skill.py`: Time and date
+    - `app_launcher.py`: Application launching
+    - `system_skill.py`: Volume, brightness, music, battery, lock and shutdown
+    - `weather_skill.py`: Weather
+    - `screenshot_skill.py`: Screenshots
+  - `utils/`: Utilities
+    - `helpers.py`: Helper functions
+    - `logger.py`: Logging
 - `data/`: Data storage
   - `logs/`: Log files
   - `memory/`: Memory data
+  - `voice/`: Lumi's saved replies
 - `models/`: Pre-trained models
   - `tts/`: Text-to-speech models
   - `wakeword/`: Wake word models
+- `tools/kitten-gpu/`: Builds the GPU version of Kitten
 - `training/`: Wake word training
 - `training_dataset/`: Your own wake word recordings
 - `docker/`: Docker configuration
 - `requirements.txt`: Python dependencies
 - `test_*.py`: Test scripts
 
+## Design decisions
+
+Notes for Claude, or anyone else changing Lumi, from the work done on 29 December 2026. Timings are from a laptop with an 8th-gen Intel i5 and a 4 GB GTX 1050 Ti.
+
+**What a cloud session doesn't have.** There's no microphone, speakers or GPU, and Git ignores these: voice recordings (`training_dataset/`), `my_voice.npz`, Lumi's saved replies (`data/voice/`), `.venv-tts/` and `.kitten-gpu/`. Without them Lumi falls back to the CPU, Piper and a plain chime, so that isn't a bug. Timings and sound quality can only be checked on the laptop.
+
+### Whisper
+- **GPU first, then CPU** (`whisper.py`). Missing CUDA libraries only cause an error once Whisper processes audio, so it transcribes a second of silence at startup before trusting the GPU. The `small` model took 0.6 s on the GPU and 5.6 s on the CPU.
+- **English is set explicitly.** Whisper guessed other languages for English commands.
+- **Imports in `stt.py` are relative**, so it works from both `app/` and the project root.
+
+### Wake word
+- **Three checks**: a sensitive detector, a classifier trained on the owner's voice (`my_voice.npz`), then Whisper looking for the name.
+- **Whisper is told to expect only "Lumi".** Adding "gloomy" and similar words to that hint was tried and rejected: it missed far more real "Lumi"s.
+- **`small` replaced `tiny.en`** for this check on the GPU. On the owner's recordings, "Lumi" got through 89% of the time instead of 84%, and wrong wake-ups fell from 9% to 6%.
+- **Known problem: "bloomy" still often wakes Lumi.** Whisper itself writes it as "Lumi". More recordings of the owner saying "bloomy" are the next thing to try.
+
+### Listening
+- **Recording ends after 0.8 s without speech**, using the Silero detector that comes with faster-whisper, and after 12 s at most.
+- **The chime and greeting don't pause recording**, so "Lumi, open Firefox" works in one breath. The microphone hears the greeting too, so `without_greeting` removes it from the command. Greetings must not contain words that trigger a skill.
+
+### Voice
+- **Kitten-TTS 2 was chosen for its emotion tags.** The voice is `BoredTeenager`.
+- **It runs through a patched C++ version.** The official GPU version needs about 8 GB. The C++ one was CPU-only, so `tools/kitten-gpu` adds Vulkan and converts the weights without loss.
+- **`GGML_VK_DISABLE_INTEGER_DOT_PRODUCT=1` must stay.** Without it, the GTX 1050 Ti returns invalid numbers and Kitten crashes.
+- **Quality was chosen over speed**: the `default` decoder, the `stable` preset and the voice sample. The `student_w4` decoder with `--no-reference` takes 3 to 6 s instead of 7 to 10 s, but the owner found it robotic. The CPU backup still uses those faster settings.
+- **Every reply is saved and reused**, because new ones are slow. The file name comes from the text and emotion, so rewording a reply means recording it again. After changing quality settings, move the old recordings out of `data/voice/`, or they'll still be played.
+- **Long pauses are cut** (`shorten_pauses`). Kitten adds up to a second of silence at commas and at the start.
+- **If Kitten fails**, Piper speaks that reply and Lumi switches to the next version: GPU, then CPU, then only Piper.
+- **GPU memory is tight.** Lumi uses about 2 GB, so close it before running other GPU work.
+- **Cloud speech was considered and not used.** No GPU option was found on Vercel. Kitten's own API is the simplest choice if this is ever needed.
+
+### Skills
+- **The router is a list of patterns**, and the first match wins. A skill returns what to say, or `(what to say, function to run afterwards)`. Shutdown uses the second form so Lumi can finish speaking first.
+- **Shell aliases don't work from Python**, so shutdown runs the script behind the alias.
+- **Never run the shutdown skill in a test.** Replace `subprocess.Popen` first.
+- **Screenshots go through the desktop portal**, because GNOME on Wayland blocks other tools.
+
+### Ideas not done yet
+- Record hours and minutes separately, so the time plays instantly
+- Ask before shutting down
+- Pause music while listening, since singing counts as speech
+- A timer, which has to run in the background
+
 ## Contributing
 
-Contributions are welcome! Please feel free to submit issues and pull requests. Add new skills in the `skills/` directory and update the router accordingly.
+Contributions are welcome! Please feel free to submit issues and pull requests. To add a skill, write a function in `app/skills/` that takes the command text and returns what Lumi should say, then add it to `SKILLS` in `app/core/router.py`.
