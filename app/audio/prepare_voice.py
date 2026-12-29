@@ -18,6 +18,7 @@ REPLIES = [f"Opening {name}" for _, name, _ in APPS] + [
     "Sorry, I didn't understand that.", "I don't know how to open that yet.",
     "Shutting down, Go Fuck Yourself!!",
     "Volume up", "Volume down", "Muted", "Sound is on", "Brighter", "Dimmer",
+    "Should the volume go up or down?", "Should the brightness go up or down?",
     "Playing", "Paused", "Next track", "Previous track", "Nothing is playing. Open a music app first.",
     "Locking the screen", "Screenshot saved in Pictures", "Screenshot saved in Screenshots",
     "I couldn't take a screenshot.", "I couldn't get the weather right now.",
@@ -26,6 +27,7 @@ REPLIES = [f"Opening {name}" for _, name, _ in APPS] + [
 
 if __name__ == "__main__":
     tts.start_kitten()
+    tts.wait_for_kitten()
     greetings = [
         (f"[{emotion}] {text}", VOICE_CACHE / KITTEN_VOICE / "greetings" / recording_name(text, emotion))
         for text, emotions in GREETINGS for emotion in emotions]

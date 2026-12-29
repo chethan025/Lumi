@@ -5,7 +5,7 @@ def take_screenshot(text):
     try:
         from gi.repository import Gio, GLib
     except ImportError:
-        return "Screenshots need the Python G I package."
+        return "Screenshots need an extra package. See the read me."
 
     loop = GLib.MainLoop()
     saved = []

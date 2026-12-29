@@ -21,8 +21,9 @@ SKILLS = [
     (r"\b(play|pause|resume|(next|previous|skip)\b.*\b(song|track|music))\b", control_media),
     (r"\bwhat day\b|\bdate\b", get_date),
     (r"\btime\b", get_time),
-    # Not when you say "don't shut down"
-    (r"^(?!.*\b(don't|do not|cancel)\b).*\b(fuck ?off|shut ?down)\b", shtdwn),
+    # Only when it's the whole command, so "shut down Firefox" or talking about it does nothing
+    (r"^\W*((please|can you|could you|now)\W+)*(fuck ?off|shut ?down)"
+     r"(\W+(the|my|this)\W+(computer|laptop|pc|system))?(\W+(please|now))*\W*$", shtdwn),
 ]
 
 def route_command(text: str):

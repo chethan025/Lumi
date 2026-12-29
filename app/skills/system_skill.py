@@ -17,13 +17,18 @@ def level_from(text, minimum=0):
     number = re.search(r"\d+", text)
     return max(minimum, min(100, int(number.group()))) if number else None
 
-def goes_down(text):
-    return re.search(r"\b(down|lower|decrease|reduce|quieter|dimmer|less)\b", text) is not None
+def direction_from(text):
+    """"-" for down, "+" for up, or None if the command doesn't say."""
+    if re.search(r"\b(down|lower|decrease|reduce|quieter|dimmer|less)\b", text):
+        return "-"
+    if re.search(r"\b(up|raise|increase|higher|louder|brighter|more)\b", text):
+        return "+"
+    return None
 
 def change_volume(text):
-    if re.search(r"\bunmute\b", text):
+    if re.search(r"\bunmute\b|\bmute off\b|\boff mute\b|\bturn on\b|\bvolume on\W*$", text):
         return "Sound is on" if run("wpctl", "set-mute", SPEAKER, "0") else "I couldn't unmute."
-    if re.search(r"\bmute\b", text):
+    if re.search(r"\bmute\b|\boff\b", text):
         return "Muted" if run("wpctl", "set-mute", SPEAKER, "1") else "I couldn't mute."
 
     level = level_from(text)
@@ -32,8 +37,10 @@ def change_volume(text):
     if level is not None and not by:
         change, reply = f"{level}%", f"Volume set to {level} percent"
     else:
-        step = level or STEP
-        change, reply = (f"{step}%-", "Volume down") if goes_down(text) else (f"{step}%+", "Volume up")
+        direction = direction_from(text)
+        if direction is None:
+            return "Should the volume go up or down?"
+        change, reply = f"{level or STEP}%{direction}", "Volume down" if direction == "-" else "Volume up"
 
     # -l 1.0 stops it going past 100 percent
     return reply if run("wpctl", "set-volume", "-l", "1.0", SPEAKER, change) else "I couldn't change the volume."
@@ -44,8 +51,10 @@ def change_brightness(text):
     if level is not None and not by:
         change, reply = f"{level}%", f"Brightness set to {level} percent"
     else:
-        step = level or STEP
-        change, reply = (f"{step}%-", "Dimmer") if goes_down(text) else (f"{step}%+", "Brighter")
+        direction = direction_from(text)
+        if direction is None:
+            return "Should the brightness go up or down?"
+        change, reply = f"{level or STEP}%{direction}", "Dimmer" if direction == "-" else "Brighter"
 
     return reply if run("brightnessctl", "--min-value=1000", "set", change) else "I couldn't change the brightness."
 

@@ -1,7 +1,9 @@
 import hashlib
 import json
 import os
+import select
 import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +30,9 @@ KITTEN_ENV = {**os.environ, "GGML_VK_DISABLE_INTEGER_DOT_PRODUCT": "1"}
 MAX_PAUSE = 0.16  # seconds of silence between words
 QUIET = 0.015  # anything softer counts as silence
 
+LOAD_SECONDS = 60  # after this, Piper speaks until Kitten has loaded
+REPLY_SECONDS = 90  # a reply that takes longer means Kitten is stuck
+
 kitten = None
 
 def start_kitten():
@@ -42,8 +47,22 @@ def start_kitten():
                 [program, *options], env=KITTEN_ENV, text=True,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             kitten.ready = False
+            kitten.started = time.monotonic()
             return
     print("Kitten isn't available, using Piper.")
+
+def kitten_answer(seconds=None):
+    """Kitten's next answer, "" if it stopped, or None if nothing came in time. No limit by default."""
+    if not select.select([kitten.stdout], [], [], seconds)[0]:
+        return None
+    return kitten.stdout.readline().strip()
+
+def wait_for_kitten():
+    """Wait for Kitten to load, however long that takes. The first time, it downloads its model."""
+    while kitten and not kitten.ready:
+        kitten.ready = kitten_answer() == "ready"
+        if not kitten.ready:
+            start_kitten()
 
 def shorten_pauses(path):
     """Cut long pauses at commas and full stops, and the silence at the start and end."""
@@ -78,14 +97,20 @@ def kitten_make(text, path):
     print("Preparing the voice, a new reply takes a while...")
     try:
         if not kitten.ready:
-            kitten.ready = kitten.stdout.readline().strip() == "ready"
+            answer = kitten_answer(max(0, kitten.started + LOAD_SECONDS - time.monotonic()))
+            if answer is None:
+                print("Kitten is still loading, using Piper for this reply.")
+                return None
+            kitten.ready = answer == "ready"
         kitten.stdin.write(json.dumps({"text": text, "path": str(path)}) + "\n")
         kitten.stdin.flush()
-        answer = kitten.stdout.readline().strip()
+        answer = kitten_answer(REPLY_SECONDS)
     except OSError:
         answer = ""
     if not answer:
         print("Kitten stopped working, using Piper for this reply.")
+        kitten.kill()  # it may be stuck rather than gone
+        kitten.wait()
         start_kitten()
     if answer != "done":
         return None

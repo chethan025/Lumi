@@ -17,7 +17,7 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
   - Music: "pause", "next song"
   - Weather: "what's the weather in Mysuru?" Set `WEATHER_CITY` in `app/config.py` to leave out the city.
   - Battery, screen lock and screenshots
-  - Shutdown: "shut down". **This doesn't ask first.** It runs `~/.local/bin/fuck`, a personal script; change `shtdwn` in `app/skills/system_skill.py` to use your own.
+  - Shutdown: "shut down". **This doesn't ask first**, but it only works as the whole command, so "shut down Firefox" does nothing. It runs `~/.local/bin/fuck`, a personal script; change `shtdwn` in `app/skills/system_skill.py` to use your own.
 
 The skills are written for Linux with GNOME. They use `wpctl`, `brightnessctl`, `playerctl` and `loginctl`.
 
@@ -32,6 +32,13 @@ The skills are written for Linux with GNOME. They use `wpctl`, `brightnessctl`, 
 On Debian/Ubuntu, audio also needs these system packages: `sudo apt install libportaudio2 alsa-utils`
 
 The Whisper model downloads automatically the first time you run Lumi.
+
+Screenshots also need PyGObject, which is built during installation. On Fedora:
+
+```
+sudo dnf install gcc pkgconf-pkg-config python3-devel cairo-gobject-devel glib2-devel
+pip install PyGObject
+```
 
 ### NVIDIA GPU (optional)
 
@@ -176,19 +183,20 @@ Notes for Claude, or anyone else changing Lumi, from the work done on 29 Decembe
 - **Quality was chosen over speed**: the `default` decoder, the `stable` preset and the voice sample. The `student_w4` decoder with `--no-reference` takes 3 to 6 s instead of 7 to 10 s, but the owner found it robotic. The CPU backup still uses those faster settings.
 - **Every reply is saved and reused**, because new ones are slow. The file name comes from the text and emotion, so rewording a reply means recording it again. After changing quality settings, move the old recordings out of `data/voice/`, or they'll still be played.
 - **Long pauses are cut** (`shorten_pauses`). Kitten adds up to a second of silence at commas and at the start.
-- **If Kitten fails**, Piper speaks that reply and Lumi switches to the next version: GPU, then CPU, then only Piper.
+- **If Kitten fails**, or takes over 90 seconds for a reply, Piper speaks that reply and Lumi switches to the next version: GPU, then CPU, then only Piper. While Kitten is still loading after 60 seconds, Piper speaks but Kitten keeps loading.
 - **GPU memory is tight.** Lumi uses about 2 GB, so close it before running other GPU work.
 - **Cloud speech was considered and not used.** No GPU option was found on Vercel. Kitten's own API is the simplest choice if this is ever needed.
 
 ### Skills
 - **The router is a list of patterns**, and the first match wins. A skill returns what to say, or `(what to say, function to run afterwards)`. Shutdown uses the second form so Lumi can finish speaking first.
 - **Shell aliases don't work from Python**, so shutdown runs the script behind the alias.
+- **Shutdown doesn't ask "Are you sure?"**, by the owner's choice. Instead, the pattern must match the whole command.
+- **Volume and brightness never guess a direction.** They used to go up when the command was unclear, even for "turn off the volume".
 - **Never run the shutdown skill in a test.** Replace `subprocess.Popen` first.
 - **Screenshots go through the desktop portal**, because GNOME on Wayland blocks other tools.
 
 ### Ideas not done yet
 - Record hours and minutes separately, so the time plays instantly
-- Ask before shutting down
 - Pause music while listening, since singing counts as speech
 - A timer, which has to run in the background
 
