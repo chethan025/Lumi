@@ -147,3 +147,8 @@ training/data/
 # Kitten-TTS environment and GPU build
 .venv-tts/
 .kitten-gpu/
+
+# Python environments, downloaded voices and other repositories
+/wakeword-env/
+/voices/
+/openWakeWord/
