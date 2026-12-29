@@ -4,7 +4,7 @@ import os
 
 SAMPLE_RATE = 16000
 DURATION = 2
-OUTPUT_DIR = "/mnt/MATRIX/Files/Projects/Personal Projects/AI/Agents/Lumi/training_dataset/wakeword/lumi/positive"
+OUTPUT_DIR = "/mnt/MATRIX/Files/Projects/Personal Projects/AI/Agents/Lumi/training_dataset/wakeword/lumi/negative"
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 

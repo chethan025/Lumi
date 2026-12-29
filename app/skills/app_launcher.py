@@ -1,12 +1,19 @@
 import subprocess
 
-def open_app(text):
-    if "firefox" in text:
-        subprocess.Popen(["firefox"])
-        return "Opening Firefox"
+APP_MAP = {
+    "firefox": "firefox",
+    "chrome": "google-chrome",
+    "terminal": "gnome-terminal",
+    "code": "code",
+    "vscode": "code"
+}
 
-    if "terminal" in text:
-        subprocess.Popen(["gnome-terminal"])
-        return "Opening Terminal"
+def open_app(app_name):
+    app_name = app_name.lower()
 
-    return "I don't know how to open that yet."
+    for key in APP_MAP:
+        if key in app_name:
+            subprocess.Popen([APP_MAP[key]])
+            return f"Opening {key}"
+
+    return f"I don't know how to open {app_name}"
