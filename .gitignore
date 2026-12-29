@@ -137,3 +137,8 @@ models/
 
 # Trash
 Trash/
+
+# Python environments, downloaded voices and other repositories
+/wakeword-env/
+/voices/
+/openWakeWord/
