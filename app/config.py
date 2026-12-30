@@ -25,3 +25,14 @@ KITTEN_PYTHON = PROJECT_ROOT / ".venv-tts" / "bin" / "python"
 KITTEN_GPU = PROJECT_ROOT / ".kitten-gpu"
 KITTEN_THREADS = 4  # 4 is only slightly faster, and much hotter
 VOICE_CACHE = PROJECT_ROOT / "data" / "voice"
+
+# Where "search for ..." looks, on Google. Empty means everywhere, like "google ..."
+SEARCH_SITES = ["reddit.com", "wikipedia.org"]
+
+# Kitten takes about as long as it talks, so Piper speaks anything longer than this many letters
+LONG_REPLY = 120
+
+# Timers, alarms and reminders, and GNOME's permission to type
+ALERTS_FILE = PROJECT_ROOT / "data" / "memory" / "alerts.json"
+LOCK_FILE = PROJECT_ROOT / "data" / "memory" / "lumi.lock"  # stops a second Lumi from starting
+KEYBOARD_TOKEN = PROJECT_ROOT / "data" / "memory" / "keyboard_token"

@@ -1,3 +1,5 @@
+import numpy as np
+
 from .whisper import load_whisper
 
 class STT:
@@ -5,8 +7,9 @@ class STT:
         print("Loading Whisper model...")
         self.model = load_whisper(model_size)
 
-    def transcribe(self, audio_path):
-        segments, _ = self.model.transcribe(audio_path, language="en")
+    def transcribe(self, audio):
+        """audio: 16 kHz samples from the microphone."""
+        segments, _ = self.model.transcribe(audio.astype(np.float32) / 32768, language="en")
 
         text = ""
         for segment in segments:

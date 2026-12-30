@@ -12,12 +12,13 @@ def record():
     sd.wait()
     sf.write(FILENAME, audio, SAMPLE_RATE)
     print("Recording saved.")
+    return audio[:, 0]
 
 def main():
-    record()
+    audio = record()
 
     stt = STT("small")
-    text = stt.transcribe(FILENAME)
+    text = stt.transcribe(audio)
 
     print(f"\nYou said: {text}")
 

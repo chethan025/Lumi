@@ -17,9 +17,15 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
   - Music: "pause", "next song"
   - Weather: "what's the weather in Mysuru?" Set `WEATHER_CITY` in `app/config.py` to leave out the city.
   - Battery, screen lock and screenshots
+  - Timers, alarms and reminders: "set a 10 minute pasta timer", "wake me up at 7", "remind me to call mom at 9 pm", "how much time is left?", "cancel my alarms". Say "Lumi" to stop the ringing, or "Lumi, snooze". They only ring while Lumi is running; it tells you what you missed when it starts.
+  - Dictation: "start dictation", then talk. Say "new line" or "new paragraph" as you go, and "stop dictation" to finish. For one sentence: "type hello there"
+  - Search: "search for mechanical keyboards" looks on Reddit and Wikipedia through Google. "Google ..." looks everywhere, and "search Reddit for ..." or "search YouTube for ..." picks the site. Change `SEARCH_SITES` in `app/config.py` for others.
+  - Wikipedia: "who was Alan Turing?", "tell me about black holes"
+  - wikiHow: "how do I boil an egg?" opens the wikiHow results
+  - Random: "flip a coin", "roll two dice", "pick a number between 1 and 100", "choose between pizza and pasta", "ask the magic 8-ball"
   - Shutdown: "shut down". **This doesn't ask first**, but it only works as the whole command, so "shut down Firefox" does nothing. It runs `~/.local/bin/fuck`, a personal script; change `shtdwn` in `app/skills/system_skill.py` to use your own.
 
-The skills are written for Linux with GNOME. They use `wpctl`, `brightnessctl`, `playerctl` and `loginctl`.
+The skills are written for Linux with GNOME. They use `wpctl`, `brightnessctl`, `playerctl`, `loginctl` and `xdg-open`.
 
 ## Installation
 
@@ -33,12 +39,14 @@ On Debian/Ubuntu, audio also needs these system packages: `sudo apt install libp
 
 The Whisper model downloads automatically the first time you run Lumi.
 
-Screenshots also need PyGObject, which is built during installation. On Fedora:
+Screenshots and dictation also need PyGObject, which is built during installation. On Fedora:
 
 ```
 sudo dnf install gcc pkgconf-pkg-config python3-devel cairo-gobject-devel glib2-devel
 pip install PyGObject
 ```
+
+The first time you dictate, GNOME asks to let Lumi control the keyboard. Allow it, and it should be remembered. If typing isn't possible, "type ..." copies the text instead, which needs `wl-clipboard`.
 
 ### NVIDIA GPU (optional)
 
@@ -73,7 +81,7 @@ cd app && python -m audio.prepare_voice
 ```
 
 - Every new reply is saved in `data/voice/`, so it's only slow the first time.
-- Change the voice with `KITTEN_VOICE` in `app/config.py`, and the greetings in `app/core/greetings.py`. Run `prepare_voice` again after either.
+- Change the voice with `KITTEN_VOICE` in `app/config.py`, the greetings in `app/core/greetings.py`, and everything else Lumi says in `app/core/replies.py`. Run `prepare_voice` again after any of them.
 - The GPU build uses files in `.venv-tts`, so build it again if you move the project or delete that folder.
 - Kitten's code is Apache 2.0, but its model has [its own license](https://huggingface.co/KittenML/kitten-tts-2/blob/main/LICENSE.md): free for personal use, with conditions for commercial use.
 
@@ -104,9 +112,19 @@ python training/train_wakeword.py evaluate
 
 The model was trained partly on data licensed for non-commercial use only (openWakeWord's CC BY-NC-SA audio features and ESC-50), so check those licenses before using it commercially.
 
+### Desktop app (optional)
+
+```
+tools/desktop/install.sh
+```
+
+This adds Lumi to your apps and starts it, without a window, when you log in. It needs GTK 4 and libadwaita, which come with GNOME (`sudo dnf install python3-gobject gtk4 libadwaita`). Run it again if you move the project. `tools/desktop/install.sh remove` takes it out again.
+
 ## Usage
 
-Run the assistant from the project root: `python app/assistant.py`
+Open Lumi from your apps, or run it in a terminal from the project root: `python app/assistant.py`. Only one can run at a time. Close it before running `prepare_voice`, because both need the GPU.
+
+In the app, you can also type commands and turn the microphone off. Closing the window doesn't stop Lumi; choose Quit Lumi in the menu for that. Problems are written to `data/logs/lumi.log`.
 
 Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you off, raise `PAUSE_SECONDS` in `app/assistant.py`.
 
@@ -129,7 +147,11 @@ Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you 
   - `core/`: Core logic
     - `intent_parser.py`: Intent parsing
     - `greetings.py`: What Lumi says after the chime
-    - `response.py`: The emotion for each reply
+    - `events.py`: Tells the desktop app what Lumi is doing
+    - `alerts.py`: Saved timers, alarms and reminders
+    - `when.py`: Understands times like "tomorrow at 7:30"
+    - `keyboard.py`: Types into other windows
+    - `replies.py`: Everything Lumi says, with its emotions and sounds
     - `router.py`: Command routing to skills
     - `state.py`: State management
   - `skills/`: Skill implementations
@@ -138,17 +160,26 @@ Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you 
     - `system_skill.py`: Volume, brightness, music, battery, lock and shutdown
     - `weather_skill.py`: Weather
     - `screenshot_skill.py`: Screenshots
+    - `alert_skill.py`: Timers, alarms and reminders
+    - `dictation_skill.py`: Typing what you say
+    - `browser_skill.py`: Google searches and wikiHow
+    - `wikipedia_skill.py`: Answers from Wikipedia
+    - `random_skill.py`: Coins, dice and choices
+  - `ui/`: Desktop app
+    - `lumi_app.py`: The window, which starts the assistant
+    - `face.py`: Lumi's face and its moods
   - `utils/`: Utilities
     - `helpers.py`: Helper functions
     - `logger.py`: Logging
 - `data/`: Data storage
   - `logs/`: Log files
-  - `memory/`: Memory data
+  - `memory/`: Saved timers, alarms and reminders, and the permission to type
   - `voice/`: Lumi's saved replies
 - `models/`: Pre-trained models
   - `tts/`: Text-to-speech models
   - `wakeword/`: Wake word models
 - `tools/kitten-gpu/`: Builds the GPU version of Kitten
+- `tools/desktop/`: Installs the desktop app
 - `training/`: Wake word training
 - `training_dataset/`: Your own wake word recordings
 - `docker/`: Docker configuration
@@ -176,12 +207,16 @@ Notes for Claude, or anyone else changing Lumi, from the work done on 29 Decembe
 - **Recording ends after 0.8 s without speech**, using the Silero detector that comes with faster-whisper, and after 12 s at most.
 - **The chime and greeting don't pause recording**, so "Lumi, open Firefox" works in one breath. The microphone hears the greeting too, so `without_greeting` removes it from the command. Greetings must not contain words that trigger a skill.
 
+- **The two seconds before Lumi wakes are transcribed too** (`transcribe_command`), then everything up to "Lumi" is removed. Without them, "Lumi, search for..." lost "search", because Lumi was still checking its name.
+
 ### Voice
 - **Kitten-TTS 2 was chosen for its emotion tags.** The voice is `BoredTeenager`.
 - **It runs through a patched C++ version.** The official GPU version needs about 8 GB. The C++ one was CPU-only, so `tools/kitten-gpu` adds Vulkan and converts the weights without loss.
 - **`GGML_VK_DISABLE_INTEGER_DOT_PRODUCT=1` must stay.** Without it, the GTX 1050 Ti returns invalid numbers and Kitten crashes.
 - **Quality was chosen over speed**: the `default` decoder, the `stable` preset and the voice sample. The `student_w4` decoder with `--no-reference` takes 3 to 6 s instead of 7 to 10 s, but the owner found it robotic. The CPU backup still uses those faster settings.
-- **Every reply is saved and reused**, because new ones are slow. The file name comes from the text and emotion, so rewording a reply means recording it again. After changing quality settings, move the old recordings out of `data/voice/`, or they'll still be played.
+- **Every reply has an emotion, and most have a sound and emphasis too**, by the owner's choice. Kitten allows one emotion per take, so variety comes from several takes. `say` picks a random one, but only from the recorded ones if there are any. `plain` removes the tags for the screen and Piper.
+- **Every reply is saved and reused**, because new ones are slow. The file name comes from the text and its tags, so rewording a reply means recording it again. After changing quality settings, move the old recordings out of `data/voice/`, or they'll still be played.
+- **Piper reads long replies** (over `LONG_REPLY` letters), such as Wikipedia's. Kitten would take about as long as the reply itself.
 - **Long pauses are cut** (`shorten_pauses`). Kitten adds up to a second of silence at commas and at the start.
 - **If Kitten fails**, or takes over 90 seconds for a reply, Piper speaks that reply and Lumi switches to the next version: GPU, then CPU, then only Piper. While Kitten is still loading after 60 seconds, Piper speaks but Kitten keeps loading.
 - **GPU memory is tight.** Lumi uses about 2 GB, so close it before running other GPU work.
@@ -193,12 +228,24 @@ Notes for Claude, or anyone else changing Lumi, from the work done on 29 Decembe
 - **Shutdown doesn't ask "Are you sure?"**, by the owner's choice. Instead, the pattern must match the whole command.
 - **Volume and brightness never guess a direction.** They used to go up when the command was unclear, even for "turn off the volume".
 - **Never run the shutdown skill in a test.** Replace `subprocess.Popen` first.
+- **Nothing new runs in the background.** The owner left OpenVoiceOS because it was heavy, so the main loop checks for due alerts between blocks of audio. That means an alert waits until a command or dictation is finished.
+- **wikiHow and Google results are opened, not read out.** wikiHow blocks its API and forbids automated use, so don't scrape it.
+- **Wikipedia is the last pattern**, because "what is..." fits almost anything. New skills go above it.
+- **Skills where anything can follow go first**, or "remind me to open the window" would open an app.
+- **Dictation types through the desktop portal**, because GNOME on Wayland blocks other tools.
 - **Screenshots go through the desktop portal**, because GNOME on Wayland blocks other tools.
+
+### Desktop app
+- **The window and the assistant are separate processes**, so a problem in one can't freeze the other. They exchange lines of JSON (`core/events.py`). The assistant stops when the window's process does, so it can't keep listening unseen.
+- **The window uses the system Python**, which has GTK. It runs the assistant with `.venv` if openWakeWord is installed there, otherwise with the system Python, as on the owner's laptop.
+- **Lumi's face follows the reply's `[emotion]`.** A new emotion needs a row in `MOODS` in `face.py`.
+- **She keeps her expression for 3 seconds after speaking** (`HOLD_SECONDS`), by the owner's choice. She can already hear her name during that time.
+- **The face only redraws while something moves**, apart from a blink every few seconds, so an idle window costs very little and a closed one almost nothing.
 
 ### Ideas not done yet
 - Record hours and minutes separately, so the time plays instantly
 - Pause music while listening, since singing counts as speech
-- A timer, which has to run in the background
+- Repeating alarms, such as every weekday
 
 ## Contributing
 

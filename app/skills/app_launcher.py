@@ -1,6 +1,8 @@
 import re
 import subprocess
 
+from core.replies import say
+
 # What you might say, the name Lumi says back, and the command to run
 APPS = [
     (r"firefox|browser", "Firefox", ["firefox"]),
@@ -21,7 +23,7 @@ def open_app(text):
                 subprocess.Popen(command, start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
-                return f"I couldn't open {name}. Is it installed?"
-            return f"Opening {name}"
+                return say("app_missing", app=name)
+            return say("opening", app=name)
 
-    return "I don't know how to open that yet."
+    return say("app_unknown")

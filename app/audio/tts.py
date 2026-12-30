@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import select
@@ -9,8 +8,9 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from config import KITTEN_GPU, KITTEN_PYTHON, KITTEN_THREADS, KITTEN_VOICE, VOICE_CACHE
-from core.response import emotion_for
+from config import KITTEN_GPU, KITTEN_PYTHON, KITTEN_THREADS, KITTEN_VOICE, LONG_REPLY
+from core.events import tell
+from core.replies import emotion, plain, recording
 
 MODEL_PATH = "models/tts/en_US-hfc_female-medium.onnx"
 
@@ -82,9 +82,7 @@ def shorten_pauses(path):
 
 def kitten_audio(text):
     """The reply as a sound file, or None if Kitten can't make it. Each reply is only made once."""
-    text = f"[{emotion_for(text)}] {text}"
-    path = VOICE_CACHE / KITTEN_VOICE / f"{hashlib.sha1(text.encode()).hexdigest()}.wav"
-    return kitten_make(text, path)
+    return kitten_make(text, recording(text))
 
 def kitten_make(text, path):
     """Save the text, which may start with an [emotion], as a sound file unless it's already there."""
@@ -118,14 +116,17 @@ def kitten_make(text, path):
     return path
 
 def speak(text: str):
+    """text may have Kitten's [emotion], <sound> and (((emphasis))) tags, see core/replies.py."""
     try:
-        audio = kitten_audio(text)
+        audio = kitten_audio(text) if len(plain(text)) <= LONG_REPLY else None
+        tell("speaking", text=plain(text), emotion=emotion(text))
         if audio:
             subprocess.run(["aplay", "-q", audio])
         else:
-            speak_with_piper(text)
+            speak_with_piper(plain(text))
     except Exception as e:
         print(f"TTS Error: {e}")
+    tell("spoke")
 
 def speak_with_piper(text):
     command = [

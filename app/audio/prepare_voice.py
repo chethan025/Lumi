@@ -10,20 +10,26 @@ import time
 from audio import tts
 from config import KITTEN_VOICE, VOICE_CACHE
 from core.greetings import GREETINGS, recording_name
+from core.replies import REPLIES, takes
+from core.when import say_duration
 from skills.app_launcher import APPS
 
 COOL_DOWN = 3  # seconds between replies, to keep the CPU temperature down
 
-REPLIES = [f"Opening {name}" for _, name, _ in APPS] + [
-    "Sorry, I didn't understand that.", "I don't know how to open that yet.",
-    "Shutting down, Go Fuck Yourself!!",
-    "Volume up", "Volume down", "Muted", "Sound is on", "Brighter", "Dimmer",
-    "Should the volume go up or down?", "Should the brightness go up or down?",
-    "Playing", "Paused", "Next track", "Previous track", "Nothing is playing. Open a music app first.",
-    "Locking the screen", "Screenshot saved in Pictures", "Screenshot saved in Screenshots",
-    "I couldn't take a screenshot.", "I couldn't get the weather right now.",
-    "Which city? Say weather in, and the city, or set one in config.",
-] + [f"{what} set to {level} percent" for what in ("Volume", "Brightness") for level in range(10, 101, 10)]
+# Replies with words filled in, for the values worth having ready
+FILLED = [("opening", {"app": name}) for _, name, _ in APPS] + [
+    ("screenshot", {"folder": folder}) for folder in ("Pictures", "Screenshots")] + [
+    ("no_alerts", {"kind": kind}) for kind in ("alert", "timer", "alarm", "reminder")]
+# These have many values, so each value gets only one of the takes
+FILLED_ONCE = [("rolled", {"number": number}) for number in range(1, 7)] + [
+    ("timer_set", {"length": say_duration(60 * minutes)}) for minutes in (1, 2, 3, 5, 10, 15, 20, 30, 45, 60)] + [
+    (name, {"level": level}) for name in ("volume_set", "brightness_set") for level in range(10, 101, 10)]
+
+def all_replies():
+    fixed = [take for name in REPLIES if "{" not in "".join(REPLIES[name]) for take in takes(name)]
+    filled = [take for name, values in FILLED for take in takes(name, **values)]
+    once = [takes(name, **values)[i % len(REPLIES[name])] for i, (name, values) in enumerate(FILLED_ONCE)]
+    return fixed + filled + once
 
 if __name__ == "__main__":
     tts.start_kitten()
@@ -31,7 +37,7 @@ if __name__ == "__main__":
     greetings = [
         (f"[{emotion}] {text}", VOICE_CACHE / KITTEN_VOICE / "greetings" / recording_name(text, emotion))
         for text, emotions in GREETINGS for emotion in emotions]
-    jobs = greetings + ([] if "greetings" in sys.argv else [(reply, None) for reply in REPLIES])
+    jobs = greetings + ([] if "greetings" in sys.argv else [(reply, None) for reply in all_replies()])
     for number, (reply, path) in enumerate(jobs, 1):
         start = time.time()
         made = tts.kitten_make(reply, path) if path else tts.kitten_audio(reply)

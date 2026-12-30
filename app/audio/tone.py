@@ -11,6 +11,7 @@ RATE = 24000  # the same as Kitten's
 NOTES = (660, 990)  # Hz, rising
 NOTE_SECONDS = 0.09
 VOLUME = 0.2  # 0 to 1
+RING_VOLUME = 0.6
 
 def make_tone():
     t = np.arange(int(RATE * NOTE_SECONDS)) / RATE
@@ -42,6 +43,14 @@ def pick_greeting():
         # The last one used waits at the end of the list
         greetings.append(greetings.pop(random.randrange(len(greetings) - 1)))
     return random.choice(greetings[-1])
+
+def play_ring():
+    """Three louder chimes, for timers, alarms and reminders. Doesn't wait for them to finish."""
+    gap = np.zeros(RATE // 8, np.float32)
+    try:
+        sd.play(np.concatenate([RING_VOLUME / VOLUME * TONE, gap] * 3), RATE)
+    except sd.PortAudioError as error:
+        print(f"Couldn't ring: {error}")
 
 def play_tone():
     """Play the chime and a random greeting. Returns their length in seconds.
