@@ -82,14 +82,3 @@ def shtdwn(text):
 
     # Lumi speaks first, then runs shut_down
     return say("shutting_down"), shut_down
-
-def control_media(text):
-    if re.search(r"\b(next|skip)\b", text):
-        action, reply = "next", "next_track"
-    elif "previous" in text:
-        action, reply = "previous", "previous_track"
-    elif "pause" in text:
-        action, reply = "pause", "paused"
-    else:
-        action, reply = "play", "playing"
-    return say(reply if run("playerctl", action) else "nothing_playing")

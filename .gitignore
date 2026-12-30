@@ -137,6 +137,8 @@ data/logs/
 !/models/wakeword/
 /models/wakeword/*
 !/models/wakeword/lumi.onnx
+!/models/wakeword/ears.onnx
+!/models/brain/
 
 # Trash
 Trash/

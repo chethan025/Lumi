@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from config import KITTEN_GPU, KITTEN_PYTHON, KITTEN_THREADS, KITTEN_VOICE, LONG_REPLY
+from config import KITTEN_GPU, KITTEN_IDLE_MINUTES, KITTEN_PYTHON, KITTEN_THREADS, KITTEN_VOICE, LONG_REPLY
 from core.events import tell
 from core.replies import emotion, plain, recording
 
@@ -33,23 +33,53 @@ QUIET = 0.015  # anything softer counts as silence
 LOAD_SECONDS = 60  # after this, Piper speaks until Kitten has loaded
 REPLY_SECONDS = 90  # a reply that takes longer means Kitten is stuck
 
-kitten = None
+kitten = None  # only runs while there are new replies to make, because it fills a third of the GPU's memory
+version = 0  # which of KITTEN_VERSIONS to use
 
 def start_kitten():
     """Start loading the best version of Kitten that hasn't failed yet, in the background."""
-    global kitten
+    global kitten, version
     kitten = None
-    while KITTEN_VERSIONS:
-        name, program, options = KITTEN_VERSIONS.pop(0)
+    while version < len(KITTEN_VERSIONS):
+        name, program, options = KITTEN_VERSIONS[version]
         if program.exists():
             print(f"Kitten voice: using {name}")
             kitten = subprocess.Popen(
                 [program, *options], env=KITTEN_ENV, text=True,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             kitten.ready = False
-            kitten.started = time.monotonic()
+            kitten.started = kitten.used = time.monotonic()
+            tell("voice", state="waking")
             return
+        version += 1
     print("Kitten isn't available, using Piper.")
+    tell("voice", state="unavailable")
+
+def try_next_kitten():
+    global version
+    version += 1
+    start_kitten()
+
+def tend_kitten():
+    """Called often while nothing is happening. Frees the memory once there have been no new replies for a while.
+    The next one loads Kitten again."""
+    global kitten, version
+    if kitten and not kitten.ready:  # Piper may have spoken while it was loading
+        answer = kitten_answer(0)
+        if answer == "ready":
+            kitten.ready = True
+            tell("voice", state="idle")
+        elif answer is not None:
+            kitten.kill()
+            kitten.wait()
+            try_next_kitten()
+    if kitten and time.monotonic() - kitten.used > KITTEN_IDLE_MINUTES * 60:
+        kitten.kill()
+        kitten.wait()
+        kitten = None
+        version = 0  # if the GPU was full, it may not be next time
+        print("Kitten unloaded.")
+        tell("voice", state="asleep")
 
 def kitten_answer(seconds=None):
     """Kitten's next answer, "" if it stopped, or None if nothing came in time. No limit by default."""
@@ -62,7 +92,7 @@ def wait_for_kitten():
     while kitten and not kitten.ready:
         kitten.ready = kitten_answer() == "ready"
         if not kitten.ready:
-            start_kitten()
+            try_next_kitten()
 
 def shorten_pauses(path):
     """Cut long pauses at commas and full stops, and the silence at the start and end."""
@@ -89,8 +119,11 @@ def kitten_make(text, path):
     if path.exists():
         return path
     if kitten is None:
+        start_kitten()
+    if kitten is None:
         return None
 
+    kitten.used = time.monotonic()
     path.parent.mkdir(parents=True, exist_ok=True)
     print("Preparing the voice, a new reply takes a while...")
     try:
@@ -100,6 +133,9 @@ def kitten_make(text, path):
                 print("Kitten is still loading, using Piper for this reply.")
                 return None
             kitten.ready = answer == "ready"
+            if not kitten.ready:
+                raise OSError("Kitten couldn't load")
+        tell("voice", state="working")
         kitten.stdin.write(json.dumps({"text": text, "path": str(path)}) + "\n")
         kitten.stdin.flush()
         answer = kitten_answer(REPLY_SECONDS)
@@ -109,7 +145,10 @@ def kitten_make(text, path):
         print("Kitten stopped working, using Piper for this reply.")
         kitten.kill()  # it may be stuck rather than gone
         kitten.wait()
-        start_kitten()
+        try_next_kitten()
+    else:
+        kitten.used = time.monotonic()
+        tell("voice", state="idle")
     if answer != "done":
         return None
     shorten_pauses(path)

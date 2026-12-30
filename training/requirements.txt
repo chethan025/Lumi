@@ -3,3 +3,4 @@ onnx
 scikit-learn
 scipy
 torch
+transformers

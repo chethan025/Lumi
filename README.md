@@ -10,20 +10,24 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
 - **Greetings**: A chime and a random cheeky line when Lumi hears its name.
 - **GPU support**: Uses an NVIDIA GPU if it can, otherwise the CPU.
 - **Intent Routing**: Processes commands and routes to appropriate skills.
+- **Your own words**: A small model, Lumi's brain, understands commands the patterns miss, such as "give me ten minutes for the pasta" or "it's way too loud". It also notices your tone: ask rudely and she sighs, ask nicely and she's sweet.
+- **Small talk**: "tell me a joke", "I passed my exam!", "who made you?"
 - **Skills**:
   - Time and date: "what time is it?"
   - Apps: "open Firefox"
+  - Apps, and something to do in them: "open Spotify and play music", "open the browser and search for keyboards", "go to YouTube and play lofi", "open the terminal and run htop", "open Files and go to Downloads". The second part can also be another skill: "open Discord and turn the volume down"
+  - Closing: "close Spotify", "kill Obsidian", "close this tab", "close this window", "close all tabs", "reopen the tab". **This doesn't ask first and doesn't save anything**: a program that hasn't quit after 3 seconds is forced to. It closes every window of that program, so "close the terminal" also stops whatever is running in your terminals. Tabs and "this window" mean whatever is in front, and the tab shortcuts are the browser's.
   - Volume and brightness: "set the volume to 50", "make it dimmer"
-  - Music: "pause", "next song"
+  - Music: "pause", "next song", "play Spotify". "Play music" opens Spotify if nothing else can play. "Play Daft Punk on Spotify" opens the search results, and you pick the song.
   - Weather: "what's the weather in Mysuru?" Set `WEATHER_CITY` in `app/config.py` to leave out the city.
   - Battery, screen lock and screenshots
-  - Timers, alarms and reminders: "set a 10 minute pasta timer", "wake me up at 7", "remind me to call mom at 9 pm", "how much time is left?", "cancel my alarms". Say "Lumi" to stop the ringing, or "Lumi, snooze". They only ring while Lumi is running; it tells you what you missed when it starts.
+  - Timers, alarms and reminders: "set a 10 minute pasta timer", "wake me up at 7", "remind me to call mom at 9 pm", "how much time is left?", "cancel my alarms". While it rings, just say "stop" or "snooze". They only ring while Lumi is running; it tells you what you missed when it starts.
   - Dictation: "start dictation", then talk. Say "new line" or "new paragraph" as you go, and "stop dictation" to finish. For one sentence: "type hello there"
   - Search: "search for mechanical keyboards" looks on Reddit and Wikipedia through Google. "Google ..." looks everywhere, and "search Reddit for ..." or "search YouTube for ..." picks the site. Change `SEARCH_SITES` in `app/config.py` for others.
   - Wikipedia: "who was Alan Turing?", "tell me about black holes"
   - wikiHow: "how do I boil an egg?" opens the wikiHow results
   - Random: "flip a coin", "roll two dice", "pick a number between 1 and 100", "choose between pizza and pasta", "ask the magic 8-ball"
-  - Shutdown: "shut down". **This doesn't ask first**, but it only works as the whole command, so "shut down Firefox" does nothing. It runs `~/.local/bin/fuck`, a personal script; change `shtdwn` in `app/skills/system_skill.py` to use your own.
+  - Shutdown: "shut down". **This doesn't ask first**, but it only works as the whole command, so "shut down Firefox" only closes Firefox. It runs `~/.local/bin/fuck`, a personal script; change `shtdwn` in `app/skills/system_skill.py` to use your own.
 
 The skills are written for Linux with GNOME. They use `wpctl`, `brightnessctl`, `playerctl`, `loginctl` and `xdg-open`.
 
@@ -112,6 +116,30 @@ python training/train_wakeword.py evaluate
 
 The model was trained partly on data licensed for non-commercial use only (openWakeWord's CC BY-NC-SA audio features and ESC-50), so check those licenses before using it commercially.
 
+While something is ringing, Lumi also listens for "stop" and "snooze". That model, `models/wakeword/ears.onnx`, is a copy of `lumi.onnx` with a second small network for the two words. Delete it to go back to `lumi.onnx`. To retrain the two words:
+
+```
+python training/train_wakeword.py download
+python training/train_wakeword.py generate
+python training/train_wakeword.py train        # overwrites lumi.onnx; its features are needed below
+python training/train_ears.py generate
+python training/train_ears.py train
+python training/train_ears.py evaluate
+```
+
+### Brain
+
+`models/brain/` holds a text model that picks what you want and your tone. It runs on the CPU, takes a few milliseconds, and needs no setup. To teach it new phrases, add them to `training/brain_phrases.py`, then (about 15 minutes, no GPU):
+
+```
+pip install -r training/requirements.txt
+python training/train_brain.py download
+python training/train_brain.py train
+python training/train_brain.py evaluate
+```
+
+It's based on [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (Apache 2.0) and trained partly on [CLINC150](https://github.com/clinc/oos-eval) (CC BY 3.0), [Amazon MASSIVE](https://github.com/alexa/massive) (CC BY 4.0) and [GoEmotions](https://github.com/google-research/google-research/tree/master/goemotions) (Apache 2.0).
+
 ### Desktop app (optional)
 
 ```
@@ -151,13 +179,17 @@ Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you 
     - `alerts.py`: Saved timers, alarms and reminders
     - `when.py`: Understands times like "tomorrow at 7:30"
     - `keyboard.py`: Types into other windows
+    - `brain.py`: Understands commands in your own words, and your tone
     - `replies.py`: Everything Lumi says, with its emotions and sounds
     - `router.py`: Command routing to skills
     - `state.py`: State management
   - `skills/`: Skill implementations
     - `time_skill.py`: Time and date
     - `app_launcher.py`: Application launching
-    - `system_skill.py`: Volume, brightness, music, battery, lock and shutdown
+    - `open_skill.py`: Opening an app and doing something in it
+    - `close_skill.py`: Closing programs, windows and tabs
+    - `music_skill.py`: Music and Spotify
+    - `system_skill.py`: Volume, brightness, battery, lock and shutdown
     - `weather_skill.py`: Weather
     - `screenshot_skill.py`: Screenshots
     - `alert_skill.py`: Timers, alarms and reminders
@@ -178,9 +210,10 @@ Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you 
 - `models/`: Pre-trained models
   - `tts/`: Text-to-speech models
   - `wakeword/`: Wake word models
+  - `brain/`: Lumi's brain
 - `tools/kitten-gpu/`: Builds the GPU version of Kitten
 - `tools/desktop/`: Installs the desktop app
-- `training/`: Wake word training
+- `training/`: Wake word and brain training
 - `training_dataset/`: Your own wake word recordings
 - `docker/`: Docker configuration
 - `requirements.txt`: Python dependencies
@@ -219,8 +252,20 @@ Notes for Claude, or anyone else changing Lumi, from the work done on 29 Decembe
 - **Piper reads long replies** (over `LONG_REPLY` letters), such as Wikipedia's. Kitten would take about as long as the reply itself.
 - **Long pauses are cut** (`shorten_pauses`). Kitten adds up to a second of silence at commas and at the start.
 - **If Kitten fails**, or takes over 90 seconds for a reply, Piper speaks that reply and Lumi switches to the next version: GPU, then CPU, then only Piper. While Kitten is still loading after 60 seconds, Piper speaks but Kitten keeps loading.
-- **GPU memory is tight.** Lumi uses about 2 GB, so close it before running other GPU work.
+- **Kitten only runs when there's a new reply to make**, by the owner's choice, and stops after `KITTEN_IDLE_MINUTES` without one. It uses 1.4 GB of the GPU, and Whisper 0.6 GB. The first new reply after that waits about 15 seconds longer. If the GPU is full, the CPU version is used until Kitten next stops, then the GPU is tried again.
+- **The wake word and brain run on the CPU.** On the GTX 1050 Ti (30 December 2026) the GPU saved 3 ms per 80 ms of audio and nothing for the brain, but took 216 MB and kept the card at full clock speed while idle. It also needs onnxruntime-gpu 1.26 with cuDNN 9.10, as newer ones no longer support this card.
 - **Cloud speech was considered and not used.** No GPU option was found on Vercel. Kitten's own API is the simplest choice if this is ever needed.
+
+### Brain and ears
+- **Two models, by the owner's choice**: one for sound, one for text. They run at different times, and either can be retrained without risking the other.
+- **The "Lumi" network inside `ears.onnx` is unchanged**, so its scores, threshold and `my_voice.npz` stay valid. Only the new part was trained.
+- **"Stop" and "snooze" only count while ringing**, and Whisper confirms them. The detector alone, set strict enough, missed about 3 in 10. Whisper is told to expect the two words, or it writes "it's news" for "snooze", but then it also hears them in Lumi's own chimes. `NOT_SPEECH` stops that, so Lumi can't switch off her own alarm. It was tuned with `tiny.en`; the laptop uses `small`.
+- **The patterns come first**, so everything that worked before still does. The brain only steps in when nothing matches, and in the two cases in `knows_better`.
+- **The brain picks from a list.** The skills still find times and names in the text. `MEANINGS` in `router.py` turns your words into something their patterns understand.
+- **It never shuts the computer down.** "Turn off my laptop" gets a hint to say "shut down" instead.
+- **Your tone only picks between the takes of a reply** (`MOODS` in `brain.py`). A reply with one take always sounds the same.
+- **"I don't see the point in being alive" is read as a meaning-of-life question.** The owner chose to leave this as it is. Clearer statements get a serious reply, without jokes.
+- **"cannot" covers things Lumi can't do.** To add a language model for real conversation later, send it `cannot` and the `talk_` intents.
 
 ### Skills
 - **The router is a list of patterns**, and the first match wins. A skill returns what to say, or `(what to say, function to run afterwards)`. Shutdown uses the second form so Lumi can finish speaking first.
@@ -232,6 +277,12 @@ Notes for Claude, or anyone else changing Lumi, from the work done on 29 Decembe
 - **wikiHow and Google results are opened, not read out.** wikiHow blocks its API and forbids automated use, so don't scrape it.
 - **Wikipedia is the last pattern**, because "what is..." fits almost anything. New skills go above it.
 - **Skills where anything can follow go first**, or "remind me to open the window" would open an app.
+- **Terminal commands wait for Enter**, because a misheard one could delete something. Only the harmless ones in `RUN_NOW` (`open_skill.py`) run straight away.
+- **"Open Firefox and shut down" only opens Firefox**, because a shutdown has to be the whole command.
+- **Closing kills the program without checks**, by the owner's choice. `pkill` only matches whole names, so "close the door" does nothing.
+- **Tabs and "this window" are closed with key presses**, because GNOME on Wayland doesn't let programs see other windows. So Lumi can't find a tab by its name.
+- **A skill can return `None`** to let the next pattern try: "kill the music" pauses it, as no program is called "music".
+- **Spotify ignores "play" while it's loading**, so Lumi keeps asking for up to 25 seconds, after she has spoken.
 - **Dictation types through the desktop portal**, because GNOME on Wayland blocks other tools.
 - **Screenshots go through the desktop portal**, because GNOME on Wayland blocks other tools.
 
@@ -240,6 +291,7 @@ Notes for Claude, or anyone else changing Lumi, from the work done on 29 Decembe
 - **The window uses the system Python**, which has GTK. It runs the assistant with `.venv` if openWakeWord is installed there, otherwise with the system Python, as on the owner's laptop.
 - **Lumi's face follows the reply's `[emotion]`.** A new emotion needs a row in `MOODS` in `face.py`.
 - **She keeps her expression for 3 seconds after speaking** (`HOLD_SECONDS`), by the owner's choice. She can already hear her name during that time.
+- **The top bar shows Kitten's state**: asleep (not loaded), waking up, working, idle (loaded) or backup TTS (Piper). `tts.py` sends it as the `voice` event.
 - **The face only redraws while something moves**, apart from a blink every few seconds, so an idle window costs very little and a closed one almost nothing.
 
 ### Ideas not done yet

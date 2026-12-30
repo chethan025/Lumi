@@ -15,15 +15,18 @@ APPS = [
     (r"settings", "Settings", ["gnome-control-center"]),
 ]
 
+def launch(command):
+    """Returns True if it started."""
+    try:
+        # Its own session, so the app stays open when Lumi stops
+        subprocess.Popen(command, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return True
+
 def open_app(text):
     for pattern, name, command in APPS:
         if re.search(rf"\b({pattern})\b", text):
-            try:
-                # Its own session, so the app stays open when Lumi stops
-                subprocess.Popen(command, start_new_session=True,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError:
-                return say("app_missing", app=name)
-            return say("opening", app=name)
+            return say("opening" if launch(command) else "app_missing", app=name)
 
     return say("app_unknown")

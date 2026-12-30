@@ -10,11 +10,11 @@ from faster_whisper.vad import get_speech_timestamps
 from rich.console import Console
 
 from audio.stt import STT
-from audio.tts import speak, start_kitten
+from audio.tts import speak, tend_kitten
 from audio.listener import BLOCKSIZE, SAMPLE_RATE, WakeListener, after_name
 from audio.tone import play_ring, play_tone
 
-from config import LOCK_FILE
+from config import ALARM_WORDS, LOCK_FILE
 from core import alerts
 from core.events import commands, tell
 from core.greetings import without_greeting
@@ -139,9 +139,6 @@ def main():
     lock = only_one()
     console.print("[bold cyan]Lumi Assistant v0.1[/bold cyan]")
 
-    # Voice
-    start_kitten()
-
     # Wake word
     listener = WakeListener()
 
@@ -173,6 +170,7 @@ def main():
         tell("waiting")
         while True:
             ring_if_due(listener)
+            tend_kitten()
 
             # From the desktop app
             if not commands.empty():
@@ -193,8 +191,13 @@ def main():
                 continue
             audio = np.squeeze(audio)
 
-            wakeword = listener.hear(audio)
+            wakeword = listener.hear(audio, ringing=alerts.ringing is not None)
             if not wakeword:
+                continue
+            if wakeword in ALARM_WORDS:
+                console.print(f"[bold green]Heard while ringing:[/bold green] {wakeword}")
+                alerts.stop_ringing()
+                answer(wakeword, listener)
                 continue
 
             was_ringing = alerts.stop_ringing()

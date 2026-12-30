@@ -19,7 +19,7 @@ def fetch(url, **options):
 
 def get_weather(text):
     asked = re.search(r"\b(?:in|at|for) (?!the\b|today|tomorrow|now)([a-z][a-z .'-]*)", text)
-    city = re.sub(r"\b(today|right now|now|please)\b", "", asked.group(1)).strip(" .") if asked else WEATHER_CITY
+    city = re.sub(r"\b(today|tonight|tomorrow|outside|right now|now|please)\b", "", asked.group(1)).strip(" .") if asked else WEATHER_CITY
     if not city:
         return say("weather_which")
 

@@ -13,7 +13,7 @@ from collections import deque
 import numpy as np
 from openwakeword.model import Model
 
-from config import VOICE_MODEL, VOICE_THRESHOLD, WAKEWORD_MODEL, WAKEWORD_THRESHOLD
+from config import ALARM_WORDS, EARS_MODEL, VOICE_MODEL, VOICE_THRESHOLD, WAKEWORD_MODEL, WAKEWORD_THRESHOLD
 
 SAMPLE_RATE = 16000
 BLOCKSIZE = 1280  # 80 ms
@@ -24,6 +24,7 @@ WAIT_BLOCKS = 2     # let the end of the word arrive before checking
 SECOND_WAIT_BLOCKS = 4
 SECOND_BLOCKS = 15  # 1.2 s for the second look
 IGNORE_BLOCKS = 6   # after a wrong guess, don't check the same sound again
+NOT_SPEECH = 0.35  # expecting "stop", Whisper also hears it in the chimes, but then doubts that it was speech
 RESET_BLOCKS = 50   # longer than the audio window the models look at
 
 # Whisper sometimes joins words, as in "yolumi". Everything else must stand alone, or "gloomy" would match.
@@ -41,10 +42,11 @@ def after_name(text):
 
 class WakeListener:
     def __init__(self, threads=2):
-        self.custom = WAKEWORD_MODEL.exists()
+        self.ears = EARS_MODEL.exists()  # also knows ALARM_WORDS
+        self.custom = self.ears or WAKEWORD_MODEL.exists()
         if self.custom:
             from audio.whisper import load_whisper
-            self.model = Model([str(WAKEWORD_MODEL)])
+            self.model = Model([str(EARS_MODEL if self.ears else WAKEWORD_MODEL)])
             self.checker = load_whisper("small", cpu_size="tiny.en", cpu_threads=threads)
         else:
             print(f"No custom wake word model at {WAKEWORD_MODEL}, using stock wake words.")
@@ -52,18 +54,28 @@ class WakeListener:
         self.voice = np.load(VOICE_MODEL) if self.custom and VOICE_MODEL.exists() else None
         if self.voice is not None:
             self.voice = self.voice["weights"], self.voice["bias"]
-        self.names = list(self.model.models)
+        self.names = ["Lumi"] if self.custom else list(self.model.models)
         self.recent = deque(maxlen=RECENT_BLOCKS)
         self.waiting = 0
         self.second_look = False
         self.ignoring = 0
+        self.alarm_waiting = self.alarm_ignoring = 0
         self.voice_score = 0.0
         self.guesses = 0  # how often the detector asked for a check
 
-    def hear(self, block):
-        """Take the next block of microphone audio. Returns the wake word if it was just said."""
+    def hear(self, block, ringing=False):
+        """Take the next block of microphone audio. Returns the wake word if it was just said.
+
+        ringing: also return "stop" or "snooze", which would be far too easy to say by accident otherwise.
+        """
         self.recent.append(block)
         scores = self.model.predict(block)
+        if self.ears:
+            # openWakeWord numbers the scores: "Lumi" first, then ALARM_WORDS in order
+            word = self.hear_alarm_word([scores[str(i)] for i in range(1, len(ALARM_WORDS) + 1)]) if ringing else None
+            if word:
+                return word
+            scores = {"Lumi": scores["0"]}
 
         if self.waiting:
             self.waiting -= 1
@@ -96,6 +108,21 @@ class WakeListener:
             self.voice_score = self.score_voice()
         return None
 
+    def hear_alarm_word(self, scores):
+        """ "stop" or "snooze", once Whisper agrees. Sound-alikes such as "shop" fool the detector alone."""
+        if self.alarm_waiting:
+            self.alarm_waiting -= 1
+            if self.alarm_waiting:
+                return None
+            found = re.search(rf"\b({'|'.join(ALARM_WORDS)})\b", self.transcribe(SECOND_BLOCKS, "Stop. Snooze.", NOT_SPEECH))
+            self.alarm_ignoring = IGNORE_BLOCKS
+            return found[1] if found else None
+        if self.alarm_ignoring:
+            self.alarm_ignoring -= 1
+        elif any(score > needed for score, needed in zip(scores, ALARM_WORDS.values())):
+            self.alarm_waiting = WAIT_BLOCKS
+        return None
+
     def score_voice(self):
         """How much this sounds like you saying "Lumi", from 0 to 1."""
         if self.voice is None:
@@ -105,12 +132,16 @@ class WakeListener:
         return float(1 / (1 + np.exp(-(heard @ weights + bias))))
 
     def is_lumi(self, blocks):
+        return NAME.search(self.transcribe(blocks, "Lumi")) is not None
+
+    def transcribe(self, blocks, expected, doubt=1.0):
+        """doubt: leave out anything Whisper thinks is this likely not to be speech."""
         audio = np.concatenate(list(self.recent)[-blocks:]).astype(np.float32) / 32768
         segments, _ = self.checker.transcribe(
             audio, language="en", beam_size=1, without_timestamps=True,
-            condition_on_previous_text=False, hotwords="Lumi",
+            condition_on_previous_text=False, hotwords=expected,
             temperature=0, max_new_tokens=16)  # one short attempt, or noise is slow to check
-        return NAME.search(" ".join(s.text for s in segments).lower()) is not None
+        return " ".join(s.text for s in segments if s.no_speech_prob <= doubt).lower()
 
     def reset(self, pending=None):
         """Forget everything heard so far, including audio still waiting in a queue."""
@@ -128,3 +159,4 @@ class WakeListener:
         self.model.reset()
         self.recent.clear()
         self.waiting = self.ignoring = 0
+        self.alarm_waiting = self.alarm_ignoring = 0

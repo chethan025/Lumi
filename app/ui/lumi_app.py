@@ -33,12 +33,26 @@ LAUNCHER = Path(GLib.get_user_data_dir()) / "applications" / f"{APP_ID}.desktop"
 RETRIES = 3  # after a crash, such as when sound isn't ready yet at login
 RETRY_SECONDS = 5
 SHOWN_ALERTS = 3
+# Kitten, her voice, is only loaded when there's a new reply to make (audio/tts.py)
+VOICE_STATES = {
+    "asleep": ("TTS asleep", "Not loaded, so it uses no GPU memory. Recorded replies still work. A new reply wakes it."),
+    "waking": ("TTS waking up…", "Loading. This takes about 15 seconds."),
+    "working": ("TTS working…", "Making a new reply"),
+    "idle": ("TTS idle", "Loaded and ready. It goes to sleep after a while without new replies."),
+    "unavailable": ("Backup TTS", "Kitten isn't available, so Piper speaks. Open the log to see why."),
+}
 HOLD_SECONDS = 3  # how long she keeps her expression after speaking
 
 CSS = """
 window.lumi { background: #1b1613; color: #f7ecdb; }
 window.lumi headerbar, window.lumi toolbarview > .top-bar { background: transparent; box-shadow: none; border: none; }
 .status { color: #b9a78f; font-size: 14px; }
+.voice { color: #b9a78f; font-size: 13px; }
+.voice .dot { font-size: 11px; }
+.voice .asleep { color: #75685a; }
+.voice .waking, .voice .working { color: #ffd36b; }
+.voice .idle { color: #8fd694; }
+.voice .unavailable { color: #ff9b7a; }
 .heard { color: #b9a78f; font-size: 16px; }
 .reply { font-size: 23px; font-weight: 700; }
 .alerts { background: #28211c; border-radius: 16px; padding: 6px 16px; }
@@ -109,6 +123,12 @@ class Lumi(Adw.Application):
         menu.append_section(None, last)
         header = Adw.HeaderBar(show_title=False)
         header.pack_start(self.microphone)
+        self.voice_dot, self.voice_text = Gtk.Label(label="●"), Gtk.Label()
+        self.voice = Gtk.Box(spacing=6)
+        self.voice.add_css_class("voice")
+        self.voice.append(self.voice_dot)
+        self.voice.append(self.voice_text)
+        header.pack_start(self.voice)
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu", primary=True))
 
         self.face = Face()
@@ -149,6 +169,13 @@ class Lumi(Adw.Application):
         self.mood = mood
         self.status.set_text(status)
         self.face.show(mood, moving)
+
+    def show_voice(self, state):
+        text, explanation = VOICE_STATES[state]
+        self.voice_dot.set_css_classes(["dot", state])
+        self.voice_text.set_text(text)
+        self.voice.set_tooltip_text(explanation)
+        self.voice.set_visible(True)
 
     def ask(self, *_):
         text = self.entry.get_text().strip()
@@ -192,6 +219,7 @@ class Lumi(Adw.Application):
 
     def start_assistant(self):
         self.show("Waking up…", "off")
+        self.show_voice("asleep")
         self.microphone_on = True
         self.microphone.set_sensitive(False)
         self.entry.set_sensitive(False)
@@ -251,6 +279,8 @@ class Lumi(Adw.Application):
         elif event == "spoke":
             self.face.show(self.mood)  # the same expression, with her mouth closed
             self.hold_until = time.monotonic() + HOLD_SECONDS
+        elif event == "voice":
+            self.show_voice(details["state"])
         elif event == "alerts":
             self.alerts = details["alerts"]
             self.show_alerts()
@@ -283,6 +313,7 @@ class Lumi(Adw.Application):
         if assistant is not self.assistant or self.stopping:
             return
         self.assistant = None
+        self.voice.set_visible(False)
         self.microphone.set_sensitive(False)
         self.entry.set_sensitive(False)
         self.failures += 1
