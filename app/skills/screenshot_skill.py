@@ -1,11 +1,13 @@
 from pathlib import Path
 
+from core.replies import say
+
 def take_screenshot(text):
     """Asks the desktop for a screenshot, the only way that works on GNOME with Wayland."""
     try:
         from gi.repository import Gio, GLib
     except ImportError:
-        return "Screenshots need an extra package. See the read me."
+        return say("screenshot_setup")
 
     loop = GLib.MainLoop()
     saved = []
@@ -32,14 +34,14 @@ def take_screenshot(text):
                                            "interactive": GLib.Variant("b", False)})),
             None, Gio.DBusCallFlags.NONE, 5000)
     except GLib.Error:
-        return "I couldn't take a screenshot."
+        return say("screenshot_failed")
 
     timer = GLib.timeout_add_seconds(30, loop.quit)  # time to answer the permission question
     loop.run()
     bus.signal_unsubscribe(listening)
     if not saved:
-        return "I couldn't take a screenshot."
+        return say("screenshot_failed")
     GLib.source_remove(timer)
 
     folder = Path(GLib.filename_from_uri(saved[0])[0]).parent.name
-    return f"Screenshot saved in {folder}"
+    return say("screenshot", folder=folder)

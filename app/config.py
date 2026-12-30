@@ -34,4 +34,5 @@ LONG_REPLY = 120
 
 # Timers, alarms and reminders, and GNOME's permission to type
 ALERTS_FILE = PROJECT_ROOT / "data" / "memory" / "alerts.json"
+LOCK_FILE = PROJECT_ROOT / "data" / "memory" / "lumi.lock"  # stops a second Lumi from starting
 KEYBOARD_TOKEN = PROJECT_ROOT / "data" / "memory" / "keyboard_token"

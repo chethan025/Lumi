@@ -4,11 +4,13 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from config import WEATHER_CITY
+from core.replies import say
 
 # Weather codes from open-meteo.com, which is free and needs no key
 CONDITIONS = [
-    (0, "clear"), (2, "partly cloudy"), (3, "cloudy"), (48, "foggy"), (57, "drizzling"),
-    (67, "raining"), (77, "snowing"), (82, "raining"), (86, "snowing"), (99, "stormy"),
+    (0, "clear", "nice"), (2, "partly cloudy", "nice"), (3, "cloudy", "dull"), (48, "foggy", "dull"),
+    (57, "drizzling", "wet"), (67, "raining", "wet"), (77, "snowing", "wild"), (82, "raining", "wet"),
+    (86, "snowing", "wild"), (99, "stormy", "wild"),
 ]
 
 def fetch(url, **options):
@@ -19,17 +21,17 @@ def get_weather(text):
     asked = re.search(r"\b(?:in|at|for) (?!the\b|today|tomorrow|now)([a-z][a-z .'-]*)", text)
     city = re.sub(r"\b(today|right now|now|please)\b", "", asked.group(1)).strip(" .") if asked else WEATHER_CITY
     if not city:
-        return "Which city? Say weather in, and the city, or set one in config."
+        return say("weather_which")
 
     try:
         places = fetch("https://geocoding-api.open-meteo.com/v1/search", name=city, count=1).get("results")
         if not places:
-            return f"I couldn't find {city}."
+            return say("weather_nowhere", city=city)
         place = places[0]
         now = fetch("https://api.open-meteo.com/v1/forecast", latitude=place["latitude"],
                     longitude=place["longitude"], current="temperature_2m,weather_code")["current"]
     except (OSError, ValueError, KeyError):
-        return "I couldn't get the weather right now."
+        return say("weather_failed")
 
-    condition = next(name for code, name in CONDITIONS if now["weather_code"] <= code)
-    return f"It's {round(now['temperature_2m'])} degrees and {condition} in {place['name']}"
+    sky, mood = next((sky, mood) for code, sky, mood in CONDITIONS if now["weather_code"] <= code)
+    return say(f"weather_{mood}", degrees=round(now["temperature_2m"]), sky=sky, city=place["name"])

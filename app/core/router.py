@@ -1,5 +1,6 @@
 import re
 
+from core.replies import say
 from skills.alert_skill import (cancel_alerts, list_alerts, set_alarm, set_reminder, set_timer, snooze, stop)
 from skills.app_launcher import open_app
 from skills.browser_skill import how_to, search
@@ -66,4 +67,4 @@ def route_command(text: str):
             result = skill(said if skill in KEEPS_CAPITALS else text)
             return result if isinstance(result, tuple) else (result, None)
 
-    return "Sorry, I didn't understand that.", None
+    return say("not_understood"), None

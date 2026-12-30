@@ -8,6 +8,7 @@ import time
 from dataclasses import asdict, dataclass
 
 from config import ALERTS_FILE
+from core.replies import say
 
 RING_EVERY = 5  # seconds
 RING_FOR = {"timer": 30, "alarm": 120, "reminder": 0}  # keep ringing this long, or until you say "Lumi"
@@ -23,10 +24,10 @@ class Alert:
 
     def message(self):
         if self.kind == "reminder":
-            return f"Reminder: {self.name}"
+            return say("reminder_due", what=self.name)
         if self.kind == "alarm":
-            return "Wake up! It's time."
-        return f"Your {self.name} timer is done!" if self.name else "Time's up!"
+            return say("alarm_ringing")
+        return say("timer_named_done", name=self.name) if self.name else say("timer_done")
 
 
 def load():

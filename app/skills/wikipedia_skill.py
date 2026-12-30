@@ -3,6 +3,8 @@ import re
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from core.replies import say
+
 API = "https://en.wikipedia.org/w/api.php"
 SENTENCES = 2
 
@@ -26,13 +28,13 @@ def ask_wikipedia(text):
                    r"\s*(?:about |for |an? |the )?", "", text)
     topic = re.sub(r"\b(mean|according to wikipedia)\W*$", "", topic).strip(" .?!,")
     if not topic:
-        return "What do you want to know about?"
+        return say("wiki_what")
     try:
         extract = look_up(topic)
     except (OSError, ValueError):
-        return "I couldn't reach Wikipedia right now."
+        return say("wiki_down")
     if not extract:
-        return f"I couldn't find {topic} on Wikipedia."
+        return say("wiki_nothing", topic=topic)
     # Pronunciations and birth dates in brackets sound bad out loud
     while re.search(r"\([^()]*\)", extract):
         extract = re.sub(r"\s*\([^()]*\)", "", extract)

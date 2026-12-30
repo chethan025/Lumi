@@ -3,6 +3,7 @@ import re
 import subprocess
 
 from core.keyboard import Keyboard
+from core.replies import say
 
 STOP = re.compile(r"^\W*(stop|end|finish|quit)( the)? (dictation|dictating|typing)\W*$", re.IGNORECASE)
 COMMANDS = [(r"\W*\bnew paragraph\b\W*", "\n\n"), (r"\W*\bnew line\b\W*", "\n")]
@@ -29,13 +30,13 @@ def type_text(text):
     if not text.strip():
         return start_dictation(text)
     if keyboard.type(text):
-        return "Done"
-    return "I can't type here, so I copied it. Press Control V." if copy(text) else "I couldn't type that."
+        return say("typed")
+    return say("copied" if copy(text) else "type_failed")
 
 def start_dictation(text):
     if not keyboard.connect():
-        return "I can't type on this computer. See the read me."
-    return "Go ahead, I'm typing. Say stop dictation to finish.", dictate
+        return say("type_setup")
+    return say("dictating"), dictate
 
 def dictate():
     while True:

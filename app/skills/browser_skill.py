@@ -3,6 +3,7 @@ import subprocess
 from urllib.parse import quote_plus
 
 from config import SEARCH_SITES
+from core.replies import say
 
 SITES = {
     "reddit": "https://www.google.com/search?q=site:reddit.com+{}",
@@ -18,8 +19,8 @@ def open_page(url):
         subprocess.Popen(["xdg-open", url], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
-        return "I couldn't open the browser."
-    return "Here you go"
+        return say("no_browser")
+    return say("page_opened")
 
 def search(text):
     """ "search for X" looks on SEARCH_SITES. "google X" and "search reddit for X" do what they say."""
@@ -30,7 +31,7 @@ def search(text):
     topic = re.sub(rf"^\W*(please )?(search|look up|browse|look on|check)?\s*(the web|online|on|in)?\s*({SITE})?\s*(for|about)?\b",
                    "", topic).strip(" ,.")
     if not topic:
-        return "What should I search for?"
+        return say("search_what")
     if site:
         return open_page(SITES[site[1]].format(quote_plus(topic)))
     where = " OR ".join(f"site:{name}" for name in SEARCH_SITES)
@@ -40,4 +41,4 @@ def how_to(text):
     """wikiHow doesn't let programs read its pages, so this opens them instead."""
     topic = re.sub(r"^.*?\b(how to|how do i|how do you|how can i|how should i|wiki ?how)\b( for| about)?", "", text)
     topic = topic.strip(" .?!,")
-    return open_page(WIKIHOW.format(quote_plus(topic))) if topic else "How to do what?"
+    return open_page(WIKIHOW.format(quote_plus(topic))) if topic else say("how_to_what")

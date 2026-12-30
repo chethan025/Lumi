@@ -1,5 +1,8 @@
+import fcntl
+import sys
 import time
 import queue
+from dataclasses import asdict
 import numpy as np
 import sounddevice as sd
 import soundfile as sf
@@ -11,8 +14,11 @@ from audio.tts import speak, start_kitten
 from audio.listener import BLOCKSIZE, SAMPLE_RATE, WakeListener, after_name
 from audio.tone import play_ring, play_tone
 
+from config import LOCK_FILE
 from core import alerts
+from core.events import commands, tell
 from core.greetings import without_greeting
+from core.replies import plain, say
 from core.router import route_command
 from skills import dictation_skill
 
@@ -89,12 +95,48 @@ def ring_if_due(listener):
     if ring:
         play_ring()
     if message:
-        console.print(f"[green]Lumi:[/green] {message}\n")
+        console.print(f"[green]Lumi:[/green] {plain(message)}\n")
         time.sleep(1)  # let the chimes finish
         speak(message)
         listener.reset(audio_queue)
+        tell_alerts()
+        tell("waiting")
+
+def tell_alerts():
+    tell("alerts", alerts=[asdict(alert) for alert in alerts.of_kind()])
+
+def answer(text, listener):
+    """Do what the text says, and speak the reply."""
+    tell("thinking", text=text)
+    response, then = route_command(text)
+    tell_alerts()
+
+    console.print(f"[green]Lumi:[/green] {plain(response)}\n")
+    speak(response)
+    if then:
+        forget_audio()
+        then()
+
+    time.sleep(1)
+
+    # Forget everything heard while busy, including Lumi's own voice
+    listener.reset(audio_queue)
+    tell("waiting")
+
+def only_one():
+    """Two Lumis would both answer, and don't fit on the GPU. Returns the lock, which must be kept."""
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(LOCK_FILE, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        console.print("[red]Lumi is already running.[/red]")
+        tell("already_running")
+        sys.exit(1)
+    return lock
 
 def main():
+    lock = only_one()
     console.print("[bold cyan]Lumi Assistant v0.1[/bold cyan]")
 
     # Voice
@@ -107,13 +149,16 @@ def main():
     stt = STT("small")
 
     def hear_sentence():
+        if not microphone.active:
+            return ""
+        tell("dictating")
         audio = record_command(0, **DICTATION)
         return "" if audio is None else stt.transcribe(audio)
 
     dictation_skill.hear = hear_sentence
 
     for alert in alerts.missed():
-        speak(f"While I was off, you missed your {alert.kind}{': ' + alert.name if alert.name else ''}")
+        speak(say("missed", what=f"{alert.kind}: {alert.name}" if alert.name else alert.kind))
 
     console.print(f"[green]Listening for: {', '.join(listener.names)}[/green]\n")
 
@@ -123,17 +168,37 @@ def main():
         dtype='int16',
         blocksize=BLOCKSIZE,
         callback=audio_callback
-    ):
+    ) as microphone:
+        tell_alerts()
+        tell("waiting")
         while True:
-            audio = audio_queue.get()
+            ring_if_due(listener)
+
+            # From the desktop app
+            if not commands.empty():
+                command = commands.get()
+                if "say" in command:
+                    alerts.stop_ringing()
+                    answer(command["say"], listener)
+                elif command["microphone"] and not microphone.active:
+                    microphone.start()
+                elif not command["microphone"] and microphone.active:
+                    microphone.stop()
+                    listener.reset(audio_queue)
+                tell("microphone", on=microphone.active)
+
+            try:
+                audio = audio_queue.get(timeout=0.5)
+            except queue.Empty:  # the microphone is off
+                continue
             audio = np.squeeze(audio)
 
-            ring_if_due(listener)
             wakeword = listener.hear(audio)
             if not wakeword:
                 continue
 
             was_ringing = alerts.stop_ringing()
+            tell("listening")
             tone_seconds = play_tone()
             console.print(f"\n[bold green]Wake word detected:[/bold green] {wakeword}")
 
@@ -142,26 +207,17 @@ def main():
             audio = record_command(tone_seconds)
 
             # Transcribe
+            tell("thinking", text="")
             text = transcribe_command(stt, before, audio)
 
             console.print(f"[cyan]You said:[/cyan] {text}")
 
             if was_ringing and not text:
                 listener.reset(audio_queue)
+                tell("waiting")
                 continue
 
-            response, then = route_command(text)
-
-            console.print(f"[green]Lumi:[/green] {response}\n")
-            speak(response)
-            if then:
-                forget_audio()
-                then()
-
-            time.sleep(1)
-
-            # Forget everything heard while busy, including Lumi's own voice
-            listener.reset(audio_queue)
+            answer(text, listener)
 
 if __name__ == "__main__":
     main()
