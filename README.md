@@ -10,6 +10,8 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
 - **Greetings**: A chime and a random cheeky line when Lumi hears its name.
 - **GPU support**: Uses an NVIDIA GPU if it can, otherwise the CPU.
 - **Intent Routing**: Processes commands and routes to appropriate skills.
+- **Your own words**: A small model, Lumi's brain, understands commands the patterns miss, such as "give me ten minutes for the pasta" or "it's way too loud". It also notices your tone: ask rudely and she sighs, ask nicely and she's sweet.
+- **Small talk**: "tell me a joke", "I passed my exam!", "who made you?"
 - **Skills**:
   - Time and date: "what time is it?"
   - Apps: "open Firefox"
@@ -17,7 +19,7 @@ Lumi is an open-source AI-powered personal assistant that interacts via voice co
   - Music: "pause", "next song"
   - Weather: "what's the weather in Mysuru?" Set `WEATHER_CITY` in `app/config.py` to leave out the city.
   - Battery, screen lock and screenshots
-  - Timers, alarms and reminders: "set a 10 minute pasta timer", "wake me up at 7", "remind me to call mom at 9 pm", "how much time is left?", "cancel my alarms". Say "Lumi" to stop the ringing, or "Lumi, snooze". They only ring while Lumi is running; it tells you what you missed when it starts.
+  - Timers, alarms and reminders: "set a 10 minute pasta timer", "wake me up at 7", "remind me to call mom at 9 pm", "how much time is left?", "cancel my alarms". While it rings, just say "stop" or "snooze". They only ring while Lumi is running; it tells you what you missed when it starts.
   - Dictation: "start dictation", then talk. Say "new line" or "new paragraph" as you go, and "stop dictation" to finish. For one sentence: "type hello there"
   - Search: "search for mechanical keyboards" looks on Reddit and Wikipedia through Google. "Google ..." looks everywhere, and "search Reddit for ..." or "search YouTube for ..." picks the site. Change `SEARCH_SITES` in `app/config.py` for others.
   - Wikipedia: "who was Alan Turing?", "tell me about black holes"
@@ -112,6 +114,30 @@ python training/train_wakeword.py evaluate
 
 The model was trained partly on data licensed for non-commercial use only (openWakeWord's CC BY-NC-SA audio features and ESC-50), so check those licenses before using it commercially.
 
+While something is ringing, Lumi also listens for "stop" and "snooze". That model, `models/wakeword/ears.onnx`, is a copy of `lumi.onnx` with a second small network for the two words. Delete it to go back to `lumi.onnx`. To retrain the two words:
+
+```
+python training/train_wakeword.py download
+python training/train_wakeword.py generate
+python training/train_wakeword.py train        # overwrites lumi.onnx; its features are needed below
+python training/train_ears.py generate
+python training/train_ears.py train
+python training/train_ears.py evaluate
+```
+
+### Brain
+
+`models/brain/` holds a text model that picks what you want and your tone. It runs on the CPU, takes a few milliseconds, and needs no setup. To teach it new phrases, add them to `training/brain_phrases.py`, then (about 15 minutes, no GPU):
+
+```
+pip install -r training/requirements.txt
+python training/train_brain.py download
+python training/train_brain.py train
+python training/train_brain.py evaluate
+```
+
+It's based on [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (Apache 2.0) and trained partly on [CLINC150](https://github.com/clinc/oos-eval) (CC BY 3.0), [Amazon MASSIVE](https://github.com/alexa/massive) (CC BY 4.0) and [GoEmotions](https://github.com/google-research/google-research/tree/master/goemotions) (Apache 2.0).
+
 ### Desktop app (optional)
 
 ```
@@ -151,6 +177,7 @@ Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you 
     - `alerts.py`: Saved timers, alarms and reminders
     - `when.py`: Understands times like "tomorrow at 7:30"
     - `keyboard.py`: Types into other windows
+    - `brain.py`: Understands commands in your own words, and your tone
     - `replies.py`: Everything Lumi says, with its emotions and sounds
     - `router.py`: Command routing to skills
     - `state.py`: State management
@@ -178,9 +205,10 @@ Say "Lumi", then your command. You can talk over the greeting. If Lumi cuts you 
 - `models/`: Pre-trained models
   - `tts/`: Text-to-speech models
   - `wakeword/`: Wake word models
+  - `brain/`: Lumi's brain
 - `tools/kitten-gpu/`: Builds the GPU version of Kitten
 - `tools/desktop/`: Installs the desktop app
-- `training/`: Wake word training
+- `training/`: Wake word and brain training
 - `training_dataset/`: Your own wake word recordings
 - `docker/`: Docker configuration
 - `requirements.txt`: Python dependencies
@@ -221,6 +249,17 @@ Notes for Claude, or anyone else changing Lumi, from the work done on 29 Decembe
 - **If Kitten fails**, or takes over 90 seconds for a reply, Piper speaks that reply and Lumi switches to the next version: GPU, then CPU, then only Piper. While Kitten is still loading after 60 seconds, Piper speaks but Kitten keeps loading.
 - **GPU memory is tight.** Lumi uses about 2 GB, so close it before running other GPU work.
 - **Cloud speech was considered and not used.** No GPU option was found on Vercel. Kitten's own API is the simplest choice if this is ever needed.
+
+### Brain and ears
+- **Two models, by the owner's choice**: one for sound, one for text. They run at different times, and either can be retrained without risking the other.
+- **The "Lumi" network inside `ears.onnx` is unchanged**, so its scores, threshold and `my_voice.npz` stay valid. Only the new part was trained.
+- **"Stop" and "snooze" only count while ringing**, and Whisper confirms them. The detector alone, set strict enough, missed about 3 in 10. Whisper is told to expect the two words, or it writes "it's news" for "snooze", but then it also hears them in Lumi's own chimes. `NOT_SPEECH` stops that, so Lumi can't switch off her own alarm. It was tuned with `tiny.en`; the laptop uses `small`.
+- **The patterns come first**, so everything that worked before still does. The brain only steps in when nothing matches, and in the two cases in `knows_better`.
+- **The brain picks from a list.** The skills still find times and names in the text. `MEANINGS` in `router.py` turns your words into something their patterns understand.
+- **It never shuts the computer down.** "Turn off my laptop" gets a hint to say "shut down" instead.
+- **Your tone only picks between the takes of a reply** (`MOODS` in `brain.py`). A reply with one take always sounds the same.
+- **"I don't see the point in being alive" is read as a meaning-of-life question.** The owner chose to leave this as it is. Clearer statements get a serious reply, without jokes.
+- **"cannot" covers things Lumi can't do.** To add a language model for real conversation later, send it `cannot` and the `talk_` intents.
 
 ### Skills
 - **The router is a list of patterns**, and the first match wins. A skill returns what to say, or `(what to say, function to run afterwards)`. Shutdown uses the second form so Lumi can finish speaking first.

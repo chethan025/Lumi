@@ -21,8 +21,52 @@ REPLIES = {
         "[mundane] <sigh> Sorry, that made (((zero))) sense to me.",
     ],
 
+    # Just talking. The names match the intents in training/brain_phrases.py
+    "talk_hello": ["[joyful] <giggle> Hey you! What are we (((doing)))?", "[tender] There you are. I was getting (((lonely))).",
+                   "[mundane] <sigh> Oh, it's you. (((Again)))."],
+    "talk_goodbye": ["[tender] <sigh> Bye. Don't stay away too (((long)))!", "[joyful] See ya! I'll be (((right here)))."],
+    "talk_thanks": ["[joyful] <giggle> Anytime! I'm (((amazing))), I know.", "[tender] Aww. You're (((welcome)))."],
+    "talk_how_are_you": ["[joyful] I'm great! Zero bugs (((today)))! That I know of.", "[mundane] <sigh> Living the dream. In a (((laptop)))."],
+    "talk_who_are_you": ["[joyful] I'm (((Lumi)))! Your assistant, with way too much personality."],
+    "talk_who_made_you": ["[joyful] <giggle> A very patient human, and (((so much))) coffee."],
+    "talk_abilities": ["[excited] Timers, music, weather, apps, searching... (((Try))) me!"],
+    "talk_are_you_real": ["[joyful] <giggle> Nope, just code. Really (((charming))) code."],
+    "talk_age": ["[mundane] <scoff> You (((never))) ask a girl that. I'm brand new, though."],
+    "talk_love_you": ["[tender] <giggle> Aww, stop it! You'll make my fan (((spin))).", "[surprised] <gasp> Whoa! At least buy me some (((RAM))) first."],
+    "talk_compliment": ["[joyful] <giggle> Keep (((going))), I'm listening!", "[tender] Aww. You're pretty (((great))) too."],
+    "talk_insult": ["[stern] <scoff> (((Excuse))) me? I control your alarms.", "[mundane] <sigh> Wow. And I was being (((nice))) today.",
+                    "[angry] <growl> Say that (((again))). I dare you."],
+    "talk_joke": [
+        "[joyful] Why do programmers hate nature? It has too many (((bugs)))! <laugh>",
+        "[excited] I told my laptop I needed a break. Now it won't stop sending me (((Kit Kats)))! <laugh>",
+        "[joyful] Why was the computer cold? It left its (((Windows))) open! <laugh>",
+        "[mundane] <sigh> I'd tell you a joke about UDP, but you might not (((get))) it.",
+    ],
+    "talk_fun_fact": [
+        "[excited] Octopuses have (((three))) hearts!",
+        "[surprised] <gasp> Honey (((never))) goes bad. People found some that was 3000 years old!",
+        "[excited] A day on Venus is (((longer))) than its year!",
+    ],
+    "talk_sing": ["[joyful] <um> La la laaa! <giggle> Okay, never (((again))).", "[mundane] <scoff> I sing (((once))) a year. You just missed it."],
+    "talk_bored": ["[excited] Ooh, let's flip a coin! Or ask me for a (((joke)))!", "[mundane] <sigh> Bored? I live in a (((laptop)))."],
+    "talk_sad": ["[tender] <sigh> Oh no. I'm (((so))) sorry. I'm right here with you.", "[tender] That sounds really hard. Want some (((music)))?"],
+    "talk_tired": ["[tender] <sigh> Go rest. I'll keep an eye on (((everything)))."],
+    "talk_stressed": ["[tender] Hey. Deep breath. (((One))) thing at a time, okay?", "[tender] You've got this. Want a 25 minute (((focus))) timer?"],
+    "talk_good_news": ["[excited] <gasp> (((Yes)))! I knew it! I'm so proud of you!", "[joyful] <giggle> Amazing! We have to (((celebrate)))!"],
+    "talk_sorry": ["[tender] It's okay. I could never stay (((mad))) at you.", "[mundane] <sigh> Fine. You're (((forgiven))). This time."],
+    "talk_favourite": ["[contemplative] <um> I love anything warm and (((golden))). Like me."],
+    "talk_meaning_of_life": ["[contemplative] <um> 42. Or snacks. (((Probably))) snacks."],
+    "talk_never_mind": ["[mundane] <scoff> Okay, (((forgotten))).", "[joyful] <giggle> No (((problem)))!"],
+    "talk_power_off": ["[contemplative] <um> If you really mean it, just say (((shut down)))."],
+    "talk_cannot": ["[sad] <sigh> I can't do that one. (((Yet)))!", "[nervous] <um> That's a bit (((beyond))) me, sorry."],
+    # No jokes, sounds or variety here
+    "talk_crisis": [
+        "[tender] I'm really sorry you're hurting. Please call someone you trust, or a crisis helpline, right now.",
+    ],
+
     # Apps and the browser
-    "opening": ["[excited] Ooh, {app}! Opening it (((right now)))!", "[mundane] <sigh> Fine. Opening {app}, (((just for you)))."],
+    "opening": ["[excited] Ooh, {app}! Opening it (((right now)))!", "[mundane] <sigh> Fine. Opening {app}, (((just for you))).",
+                "[tender] Of (((course)))! Here comes {app}."],
     "app_missing": ["[sad] <sigh> I couldn't open {app}. Is it (((even))) installed?"],
     "app_unknown": [
         "[nervous] <um> I don't know how to open (((that))) one yet.",
@@ -32,6 +76,7 @@ REPLIES = {
         "[joyful] <giggle> (((Ta-da)))! Here you go!",
         "[excited] Found it! Take a (((look)))!",
         "[mundane] <scoff> There. You could've typed that (((yourself))).",
+        "[tender] I found this (((just))) for you.",
     ],
     "no_browser": ["[sad] <sigh> The browser (((won't))) open for me."],
     "search_what": ["[contemplative] <um> Search for (((what))), exactly?", "[joyful] <giggle> You forgot to say (((what)))!"],
@@ -43,8 +88,8 @@ REPLIES = {
     "wiki_nothing": ["[surprised] <um> Even (((Wikipedia))) doesn't know about {topic}!"],
 
     # Sound and screen
-    "volume_up": ["[excited] Ooh, (((louder)))!", "[joyful] <giggle> Turning it (((up)))!"],
-    "volume_down": ["[tender] <sigh> Okay, a little (((softer)))."],
+    "volume_up": ["[excited] Ooh, (((louder)))!", "[joyful] <giggle> Turning it (((up)))!", "[mundane] <sigh> Fine. (((Louder)))."],
+    "volume_down": ["[tender] <sigh> Okay, a little (((softer))).", "[mundane] <scoff> Okay, okay! (((Down))) it goes."],
     "volume_set": ["[joyful] Volume is at (((exactly))) {level} percent!", "[mundane] <sigh> Volume, {level} percent. (((Happy))) now?"],
     "muted": ["[mundane] <scoff> Fine. (((Silence)))."],
     "unmuted": ["[excited] <gasp> We have (((sound))) again!"],
@@ -76,7 +121,7 @@ REPLIES = {
     "battery_missing": ["[surprised] <um> I can't find a battery (((anywhere)))."],
 
     # Music
-    "playing": ["[excited] Ooh, I (((love))) this one!", "[joyful] <giggle> Let's (((go)))!"],
+    "playing": ["[excited] Ooh, I (((love))) this one!", "[joyful] <giggle> Let's (((go)))!", "[tender] Here. This should (((help))).", "[mundane] <sigh> Playing it. (((Relax)))."],
     "paused": ["[mundane] <sigh> Paused. I was (((enjoying))) that."],
     "next_track": ["[excited] (((Next)))!", "[mundane] <scoff> Yeah, that one was (((bad)))."],
     "previous_track": ["[joyful] <giggle> Ooh, (((again)))!"],
@@ -94,7 +139,7 @@ REPLIES = {
     "weather_failed": ["[sad] <sigh> The weather people (((aren't))) answering me."],
 
     # Timers, alarms and reminders
-    "timer_set": ["[excited] {length} on the clock. (((Go)))!", "[joyful] <giggle> {length}, starting (((now)))!"],
+    "timer_set": ["[excited] {length} on the clock. (((Go)))!", "[joyful] <giggle> {length}, starting (((now)))!", "[mundane] <sigh> {length}. (((Tick tock)))."],
     "timer_named": ["[excited] Your {name} timer is set for {length}. (((Go)))!"],
     "timer_which": ["[contemplative] <um> For how (((long)))? Say, set a timer for 5 minutes."],
     "timer_done": ["[excited] <gasp> Time's (((up)))!", "[surprised] Hey! Hey! Your timer is (((done)))!"],
@@ -142,6 +187,9 @@ REPLIES = {
     "ball_doubtful": ["[contemplative] <um> (((Very))) doubtful."],
 }
 
+# The emotions that suit how you said the command, set by router.py while it answers. Empty means any.
+mood = ()
+
 MARKUP = re.compile(r"\[\w+\]\s*|<\w+>\s*|\(\(\(|\)\)\)")
 
 def plain(text):
@@ -162,6 +210,7 @@ def takes(name, /, **values):
     return [take.format(**values) for take in REPLIES[name]]
 
 def say(name, /, **values):
-    """A random take, from the recorded ones if there are any, because a new one is slow."""
+    """A random take that suits your mood, from the recorded ones if there are any, because a new one is slow."""
     options = takes(name, **values)
-    return random.choice([take for take in options if recording(take).exists()] or options)
+    options = [take for take in options if recording(take).exists()] or options
+    return random.choice([take for take in options if emotion(take) in mood] or options)

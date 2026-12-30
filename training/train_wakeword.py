@@ -189,7 +189,7 @@ def generate_voice(voice, kind, seed, count):
         audio = np.concatenate([c.audio_int16_array for c in model.synthesize(phrase, config)])
         audio = trim(resample_poly(audio.astype(np.float32), 320, 441))
         audio = np.clip(audio, -32768, 32767).astype(np.int16)
-        if len(audio) > 0.3 * RATE or kind == "negative":
+        if len(audio) > 0.3 * RATE or kind != "positive":
             clips[f"{split}_{kind}"].append((phrase, audio))
     return clips
 
