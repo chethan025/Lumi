@@ -30,6 +30,15 @@ RESET_BLOCKS = 50   # longer than the audio window the models look at
 NAME = re.compile(r"(?<![bgpfs])lumi\b|\b(lumie|lumy|loomi|loomie|loomy|loomey)\b")
 
 
+def after_name(text):
+    """What you said after "Lumi", or None if the name isn't in there."""
+    found = NAME.search(text.lower())
+    if not found:
+        return None
+    rest = text[found.end():].lstrip(" ,.!?-")
+    return after_name(rest) if NAME.match(rest.lower()) else rest
+
+
 class WakeListener:
     def __init__(self, threads=2):
         self.custom = WAKEWORD_MODEL.exists()

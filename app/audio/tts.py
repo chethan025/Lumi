@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from config import KITTEN_GPU, KITTEN_PYTHON, KITTEN_THREADS, KITTEN_VOICE, VOICE_CACHE
+from config import KITTEN_GPU, KITTEN_PYTHON, KITTEN_THREADS, KITTEN_VOICE, LONG_REPLY, VOICE_CACHE
 from core.response import emotion_for
 
 MODEL_PATH = "models/tts/en_US-hfc_female-medium.onnx"
@@ -119,7 +119,7 @@ def kitten_make(text, path):
 
 def speak(text: str):
     try:
-        audio = kitten_audio(text)
+        audio = kitten_audio(text) if len(text) <= LONG_REPLY else None
         if audio:
             subprocess.run(["aplay", "-q", audio])
         else:

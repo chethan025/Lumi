@@ -5,7 +5,8 @@ import re
 EMOTIONS = [
     (r"shutting down", "angry"),
     (r"couldn't|don't know|nothing is playing", "sad"),
-    (r"^(opening|playing|next track)", "excited"),
+    (r"^(opening|playing|next track|here you go|time's up|wake up|heads|tails|.* timer is done)", "excited"),
+    (r"^(when|for (how long|what time)|give me|what (should|do))", "contemplative"),
 ]
 DEFAULT_EMOTION = "stern"
 
