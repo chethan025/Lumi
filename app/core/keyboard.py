@@ -88,6 +88,20 @@ class Keyboard:
         self.session = session
         return True
 
+    def press(self, *keys):
+        """A shortcut such as Control and W, sent to the focused window. Returns False if it couldn't."""
+        if not self.connect():
+            return False
+        from gi.repository import GLib
+        try:
+            for key, pressed in [(key, 1) for key in keys] + [(key, 0) for key in reversed(keys)]:
+                self.call("NotifyKeyboardKeysym", "(oa{sv}iu)", self.session, {}, key, pressed)
+        except GLib.Error as error:
+            print(f"Can't press keys: {error.message}")
+            self.session = None  # ask again next time
+            return False
+        return True
+
     def type(self, text):
         """Returns False if it couldn't type."""
         if not self.connect():

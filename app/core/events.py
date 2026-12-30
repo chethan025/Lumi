@@ -18,7 +18,8 @@ def read_commands(pipe):
     # The app is gone. Without this, Lumi would keep listening with no way to stop it.
     os.kill(os.getpid(), signal.SIGTERM)
 
-if os.environ.get("LUMI_APP"):
+# Taken out, or a Lumi started in a terminal that Lumi opened would think it belongs to the app
+if os.environ.pop("LUMI_APP", None):
     out = os.fdopen(os.dup(1), "w", buffering=1)
     commands_in = os.fdopen(os.dup(0))
     os.dup2(2, 1)

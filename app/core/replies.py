@@ -68,10 +68,14 @@ REPLIES = {
     "opening": ["[excited] Ooh, {app}! Opening it (((right now)))!", "[mundane] <sigh> Fine. Opening {app}, (((just for you))).",
                 "[tender] Of (((course)))! Here comes {app}."],
     "app_missing": ["[sad] <sigh> I couldn't open {app}. Is it (((even))) installed?"],
+    "closed": ["[mundane] <sigh> There. (((Gone)))!", "[joyful] <giggle> Bye (((bye)))!", "[tender] All (((closed)))."],
+    "not_open": ["[surprised] <um> That isn't (((even))) open."],
+    "which_tab": ["[nervous] <um> I can't see your tabs. Go to it, and say close (((this))) tab."],
     "app_unknown": [
         "[nervous] <um> I don't know how to open (((that))) one yet.",
         "[sad] <sigh> I haven't learned to open that. (((Yet)))!",
     ],
+    "command_ready": ["[nervous] <um> I typed it. Press Enter if I heard you (((right)))."],
     "page_opened": [
         "[joyful] <giggle> (((Ta-da)))! Here you go!",
         "[excited] Found it! Take a (((look)))!",

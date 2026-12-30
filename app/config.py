@@ -29,6 +29,7 @@ KITTEN_PYTHON = PROJECT_ROOT / ".venv-tts" / "bin" / "python"
 # Kitten built for the GPU. Without it, the much slower CPU version is used.
 KITTEN_GPU = PROJECT_ROOT / ".kitten-gpu"
 KITTEN_THREADS = 4  # 4 is only slightly faster, and much hotter
+KITTEN_IDLE_MINUTES = 8  # without a new reply, before it frees the GPU. Recorded replies don't need it
 VOICE_CACHE = PROJECT_ROOT / "data" / "voice"
 
 # Where "search for ..." looks, on Google. Empty means everywhere, like "google ..."

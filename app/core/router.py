@@ -5,20 +5,39 @@ from core.brain import think
 from core.replies import say
 from skills.alert_skill import (cancel_alerts, list_alerts, set_alarm, set_reminder, set_timer, snooze, stop)
 from skills.app_launcher import open_app
-from skills.browser_skill import how_to, search
+from skills.browser_skill import how_to, open_place, search
+from skills.close_skill import CLOSING, close, close_meant
 from skills.dictation_skill import start_dictation, type_text
+from skills.music_skill import control_media, play_on
+from skills.open_skill import OPENING, do_inside, split
 from skills.random_skill import choose, flip_coin, magic_8_ball, pick_number, roll_dice
 from skills.screenshot_skill import take_screenshot
-from skills.system_skill import change_brightness, change_volume, control_media, get_battery, lock_screen, shtdwn
+from skills.system_skill import change_brightness, change_volume, get_battery, lock_screen, shtdwn
 from skills.time_skill import get_date, get_time
 from skills.weather_skill import get_weather
 from skills.wikipedia_skill import ask_wikipedia
 
 ALERT = r"\b(timer|alarm|reminder)s?\b"
 
+def open_and_do(text):
+    """ "open Spotify and play music", "open Discord and turn the volume down" """
+    app, place, task = split(text)
+    if task and OPENING.match(task):  # "open the browser and go to YouTube"
+        if app != "Firefox":
+            open_app(app.lower()) if app else open_place(place)
+        return open_and_do(task)
+    result = do_inside(app, place, task) if task else None
+    if result:
+        return result
+
+    opened = open_place(place) if place else open_app(app.lower())
+    # Something for another skill. Never a shutdown, which has to be the whole command.
+    skill = next((skill for pattern, skill in SKILLS if task and re.search(pattern, task)), None)
+    return skill(task) if skill and skill is not shtdwn else opened
+
 # The first pattern found in the command decides the skill. Each skill gets the
 # command text and returns what Lumi should say, or (what to say, a function to
-# run after saying it). \b matches whole words, so
+# run after saying it), or None to let the next pattern try. \b matches whole words, so
 # "timer" isn't mistaken for "time".
 SKILLS = [
     # These come first, because what follows can be anything: "remind me to open the window"
@@ -26,9 +45,12 @@ SKILLS = [
     (r"^\W*(please )?((start|begin) )?(dictation|dictating|dictate|typing)\b", start_dictation),
     (r"^\W*(stop|be quiet|quiet|okay|ok|never ?mind)( it| that)?\W*$", stop),
     (r"^\W*(thanks|thank you)\W*$", lambda text: say("talk_thanks")),
+    (OPENING, open_and_do),
+    (CLOSING, close),
+    (r"^\W*((please|can you|could you|now)\b\W*)*(play|put on)\b.*\b(spotify|you ?tube)\b", play_on),
     (r"\bremind me\b|\b(set|add|create|make)\b.*\breminder\b", set_reminder),
     (r"\bsnooze\b", snooze),
-    (rf"\b(cancel|stop|delete|remove|clear|turn off)\b.*{ALERT}", cancel_alerts),
+    (rf"\b(cancel|stop|delete|remove|clear|turn off|close|kill)\b.*{ALERT}", cancel_alerts),
     (rf"\bhow (long|much|many)\b.*({ALERT}|\bleft\b)|\b(what|which|list|any|show|check|do i have)\b.*{ALERT}", list_alerts),
     (r"\btimer\b", set_timer),
     (r"\balarm\b|\bwake me\b", set_alarm),
@@ -97,7 +119,7 @@ def to_cancel(text):
 
 MEANINGS = {
     "time": (get_time, None), "date": (get_date, None), "weather": (get_weather, None), "battery": (get_battery, None),
-    "screenshot": (take_screenshot, None), "lock": (lock_screen, None), "open_app": (open_app, None),
+    "screenshot": (take_screenshot, None), "lock": (lock_screen, None), "open_app": (open_app, None), "close_app": (close_meant, None),
     "volume_up": (change_volume, "volume up"), "volume_down": (change_volume, "volume down"),
     "mute": (change_volume, "mute"), "unmute": (change_volume, "unmute"),
     "brightness_up": (change_brightness, "brightness up"), "brightness_down": (change_brightness, "brightness down"),
@@ -124,8 +146,8 @@ def follow(thought, text):
     if thought.intent not in MEANINGS:
         return say(f"talk_{thought.intent}")
     skill, command = MEANINGS[thought.intent]
-    if thought.intent == "open_app" and re.search(r"\b(close|quit|exit|shut|kill|stop|uninstall)\b", text):
-        return say("talk_cannot")
+    if thought.intent == "open_app" and re.search(r"\b(close|quit|exit|shut|kill|stop|uninstall|rid of|(done|finished|through) with)\b", text):
+        return close_meant(text)
     if thought.intent == "cancel_alerts" and not re.search(ALERT, to_cancel(text)):
         return say("not_understood")  # or it would cancel everything
     return skill(command(text) if callable(command) else command or text)
@@ -149,6 +171,8 @@ def find_answer(text, thought):
         if re.search(pattern, text):
             if thought and thought.sure and knows_better(thought, skill, text):
                 break
-            return skill(said if skill in KEEPS_CAPITALS else text)
+            answer = skill(said if skill in KEEPS_CAPITALS else text)
+            if answer:
+                return answer
 
     return follow(thought, text) if thought and thought.sure else say("not_understood")

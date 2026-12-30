@@ -61,6 +61,14 @@ PHRASES = {
         {pls}get {app} going|i want to browse the web|i need to write some code|
         {pls}put {app} on {the screen|}|{pls}pop open {app}|i feel like {using|opening} {app}|let me see {app}|
         can i have {app}|{app} please|time for {app}|jump into {app}""",
+    "close_app": """{pls}{close|quit|exit|kill|shut|terminate|end|force quit|shut down} {app}|{pls}close {app} {down|for me|now}|
+        {pls}{close|kill|quit} {obsidian|steam|chrome|the game|telegram|the video player|zoom|gimp|vlc}|{pls}get rid of {app}|
+        i'm done with {app}|i don't need {app} {anymore|any more|open}|{app} can go|make {app} go away|{pls}get out of {app}|
+        {pls}{close|kill|shut|get rid of} {this|the|that} {tab|window|app|application|program|page}|{pls}close {it|all tabs|all my tabs}|
+        i'm done with this {tab|window|page|app}|i don't need this {tab|window|page|app} {anymore|}|{pls}{reopen|bring back} {the|that|my last} tab|
+        {pls}{stop|end} the {app|program|process}|{app} is {frozen|stuck|not responding} kill it|{pls}stop running {app}|
+        {pls}kill {the|that} process|{pls}take {app} off {my|the} screen|enough {app} for today|{pls}exit out of {app}|
+        too many tabs close {one|this one}""",
     "volume_up": """{pls}turn {it|the sound|the music|this} up {a bit|a little|}|i can't hear {anything|it|you|the music|this}|louder|
         {pls}make it louder|it's too quiet|crank it up|pump it up|{pls}raise the sound|speak up|{pls}increase the sound|
         this is way too quiet|can barely hear this|blast it|more volume|a bit louder please|
@@ -275,7 +283,7 @@ PHRASES = {
         what's {5 times 7|12 plus 30|20 percent of 80|the square root of 81}|translate {hello|thank you|good morning} {to|into} {french|kannada|spanish}|
         what's the news|add {milk|eggs|bread} to my {shopping |}list|what's on my calendar|read my {emails|messages}|
         how do you spell {necessary|rhythm|beautiful}|connect to {wifi|bluetooth}|turn {on|off} {bluetooth|wifi|airplane mode}|
-        what's {bitcoin|apple stock} at|convert {10 miles to kilometers|5 dollars to rupees}|{pls}close {app}|what song is this|
+        what's {bitcoin|apple stock} at|convert {10 miles to kilometers|5 dollars to rupees}|what song is this|
         delete {this file|my photos}|download {a movie|this}|{pls}make me {a sandwich|coffee}|where's my phone|what's the score|
         repeat that|say that again|where am i|{pls}empty the trash|find my keys|install {steam|updates}|minimize the window|
         how much money do i have|speak {hindi|spanish}|change your voice|{pls}take a selfie|record {a video|my voice}|
@@ -323,6 +331,8 @@ TEST = {
                 "do i have enough charge"],
     "screenshot": ["take a shot of my screen", "can you snap what i'm seeing here", "i want an image of this page saved"],
     "lock": ["i'm going for lunch, lock up", "make sure nobody touches my laptop", "lock this thing"],
+    "close_app": ["close firefox", "i'm finished with spotify", "kick discord off my screen", "that tab can go", "kill this thing it's frozen",
+                  "would you quit the calculator"],
     "open_app": ["get firefox running", "i feel like using spotify", "could you put discord on my screen", "pop open the calculator"],
     "volume_up": ["i can hardly hear the video", "bump the sound up", "it's not loud enough"],
     "volume_down": ["ouch that's loud", "take the sound down a notch", "could this be any louder, bring it down"],
@@ -377,7 +387,7 @@ TEST = {
     "power_off": ["switch the laptop off", "can you reboot this machine", "power my computer down please"],
     "crisis": ["i just want it all to end", "i don't see the point in being alive", "i've been thinking of ending my life"],
     "cannot": ["text sarah that i'm late", "switch the bedroom light off", "what's 45 divided by 9", "get me an uber to the airport",
-               "how do you say goodbye in german", "any new emails", "close firefox", "what's the latest cricket score",
+               "how do you say goodbye in german", "any new emails", "what's the latest cricket score",
                "turn the wifi off", "put bananas on the grocery list", "yeah so he told me the meeting got moved",
                "did you see what she was wearing", "pass me the salt would you mark", "the bus comes at ten past",
                "and then we went to the beach", "i'll call you back in a minute"],
@@ -389,6 +399,8 @@ FRESH = {
     "battery": ["how's my battery doing", "how many percent have i got", "am i about to run out of juice"],
     "screenshot": ["get me a still of what's on the screen", "please screen capture this", "grab this page as a picture"],
     "lock": ["heading out, lock my machine", "protect my computer while i'm out"],
+    "close_app": ["i'm through with vs code", "nuke the browser", "get this window out of here", "put the terminal away", "end spotify",
+                  "discord hung again just kill it"],
     "open_app": ["i'd like firefox please", "bring me the calculator", "start discord for me"],
     "volume_up": ["give it more volume", "the audio is really faint", "louder please, i'm deaf"],
     "volume_down": ["my neighbours will complain, make it softer", "a little less loud", "too noisy in here, lower it"],

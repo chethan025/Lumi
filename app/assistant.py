@@ -10,7 +10,7 @@ from faster_whisper.vad import get_speech_timestamps
 from rich.console import Console
 
 from audio.stt import STT
-from audio.tts import speak, start_kitten
+from audio.tts import speak, tend_kitten
 from audio.listener import BLOCKSIZE, SAMPLE_RATE, WakeListener, after_name
 from audio.tone import play_ring, play_tone
 
@@ -139,9 +139,6 @@ def main():
     lock = only_one()
     console.print("[bold cyan]Lumi Assistant v0.1[/bold cyan]")
 
-    # Voice
-    start_kitten()
-
     # Wake word
     listener = WakeListener()
 
@@ -173,6 +170,7 @@ def main():
         tell("waiting")
         while True:
             ring_if_due(listener)
+            tend_kitten()
 
             # From the desktop app
             if not commands.empty():
